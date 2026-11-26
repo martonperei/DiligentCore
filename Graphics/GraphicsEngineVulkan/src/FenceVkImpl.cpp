@@ -114,6 +114,9 @@ Uint64 FenceVkImpl::GetCompletedValue()
 
         Uint64   SemaphoreCounter = ~Uint64{0};
         VkResult err              = LogicalDevice.GetSemaphoreCounter(m_TimelineSemaphore, &SemaphoreCounter);
+        // Report the loss as a D3D12 fence of a removed device does.
+        if (err == VK_ERROR_DEVICE_LOST)
+            return ~Uint64{0};
         DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to get timeline semaphore counter");
         return SemaphoreCounter;
     }
@@ -138,6 +141,11 @@ Uint64 FenceVkImpl::InternalGetCompletedValue()
         {
             UpdateLastCompletedFenceValue(Item.Value);
             m_SyncPoints.pop_front();
+        }
+        else if (status == VK_ERROR_DEVICE_LOST)
+        {
+            // Report the loss as a D3D12 fence of a removed device does.
+            return ~Uint64{0};
         }
         else
         {
