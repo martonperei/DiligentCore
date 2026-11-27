@@ -1357,7 +1357,10 @@ void EngineFactoryVkImpl::CreateDeviceAndContextsVk(const EngineVkCreateInfo& En
             EnabledExtFeats.ShaderNonSemanticInfo = true;
         }
 
-        // Extensions required by DLSS
+#if SUPER_RESOLUTION_SUPPORTED && PLATFORM_WIN32 && !DILIGENT_NO_DLSS
+        // Only the Windows DLSS provider in the super-resolution module uses these device
+        // extensions. On Linux, VK_NVX_binary_import loads libcuda.so.1 during vkCreateDevice.
+        // That library maps fixed addresses that collide with the AddressSanitizer shadow gap.
         {
             constexpr std::array<const char*, 3> DLSSReqExts = {
                 VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
@@ -1378,6 +1381,7 @@ void EngineFactoryVkImpl::CreateDeviceAndContextsVk(const EngineVkCreateInfo& En
                 DeviceExtensions.insert(DeviceExtensions.end(), DLSSReqExts.begin(), DLSSReqExts.end());
             }
         }
+#endif
 
         ASSERT_SIZEOF(DeviceFeatures, 50, "Did you add a new feature to DeviceFeatures? Please handle its status here.");
 
