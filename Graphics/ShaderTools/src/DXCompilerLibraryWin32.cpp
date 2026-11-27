@@ -31,16 +31,9 @@ namespace Diligent
 
 void DXCompilerLibrary::Load()
 {
-    HMODULE Library = nullptr;
-    if (!m_LibName.empty())
-    {
-        Library = LoadLibraryA(m_LibName.c_str());
-    }
-
-    if (Library == nullptr)
-    {
-        Library = LoadLibraryA(m_Target == DXCompilerTarget::Direct3D12 ? "dxcompiler" : "spv_dxcompiler");
-    }
+    HMODULE Library = !m_LibName.empty() ?
+        LoadLibraryA(m_LibName.c_str()) :
+        LoadLibraryA(m_Target == DXCompilerTarget::Direct3D12 ? "dxcompiler" : "spv_dxcompiler");
 
     m_Library           = Library;
     m_DxcCreateInstance = (Library != nullptr) ? reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(Library, "DxcCreateInstance")) : nullptr;

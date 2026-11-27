@@ -82,7 +82,7 @@ class DXCompilerImpl final : public IDXCompiler
 {
 public:
     DXCompilerImpl(DXCompilerTarget Target, Uint32 APIVersion, const char* LibName) :
-        m_Library{Target, LibName != nullptr && LibName[0] != '\0' ? LibName : (Target == DXCompilerTarget::Direct3D12 ? "dxcompiler" : "spv_dxcompiler")},
+        m_Library{Target, LibName},
         m_APIVersion{APIVersion}
     {}
 
