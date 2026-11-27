@@ -41,8 +41,7 @@ void DXCompilerLibrary::Load()
         }
         Library = LoadPackagedLibrary(wLibName.c_str(), 0);
     }
-
-    if (Library == nullptr)
+    else
     {
         Library = LoadPackagedLibrary(L"dxcompiler.dll", 0);
     }
