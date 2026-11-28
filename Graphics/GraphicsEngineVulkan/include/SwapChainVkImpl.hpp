@@ -76,6 +76,8 @@ public:
     /// Implementation of ISwapChain::GetCurrentBackBufferRTV() in Vulkan backend.
     virtual ITextureViewVk* DILIGENT_CALL_TYPE GetCurrentBackBufferRTV() override final
     {
+        if (!m_ImageAcquired && m_pStandInBackBufferRTV)
+            return m_pStandInBackBufferRTV;
         VERIFY_EXPR(m_BackBufferIndex < m_SwapChainDesc.BufferCount);
         return m_pBackBufferRTV[m_BackBufferIndex];
     }
@@ -89,6 +91,8 @@ private:
     void     InitBuffersAndViews();
     VkResult AcquireNextImage(DeviceContextVkImpl* pDeviceCtxVk);
     void     RecreateVulkanSwapchain(DeviceContextVkImpl* pImmediateCtxVk);
+    bool     SurfaceHasArea() const;
+    void     UpdateStandInBackBuffer();
     void     ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateCtxVk, bool DestroyVkSwapChain);
     void     ThrottleFrameSubmission();
 
@@ -120,11 +124,17 @@ private:
     std::vector<bool, STDAllocatorRawMem<bool>> m_SwapChainImagesInitialized;
 
     RefCntAutoPtr<ITextureViewVk> m_pDepthBufferDSV;
+    // Takes the application's rendering while no swap chain image is acquired. A swap chain image
+    // may be used only between its acquire and its present (UNASSIGNED-non-acquired-swapchain-image-used).
+    RefCntAutoPtr<ITextureViewVk> m_pStandInBackBufferRTV;
     RefCntAutoPtr<IFence>         m_FrameCompleteFence;
 
     Uint32   m_SemaphoreIndex  = 0;
     uint32_t m_BackBufferIndex = 0;
     bool     m_IsMinimized     = false;
+    // The surface had no area when the swap chain had to be recreated, so the old swap chain stays
+    // and nothing is presented or acquired until a recreation succeeds.
+    bool     m_RecreationDeferred = false;
     bool     m_VSyncEnabled    = true;
     bool     m_ImageAcquired   = false;
     Uint32   m_FrameIndex      = 1;
