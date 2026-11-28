@@ -1336,6 +1336,26 @@ void EngineFactoryVkImpl::CreateDeviceAndContextsVk(const EngineVkCreateInfo& En
                 NextExt  = &EnabledExtFeats.ShaderDemoteToHelperInvocation.pNext;
             }
 
+            if (Instance->IsExtensionEnabled(VK_KHR_SURFACE_EXTENSION_NAME) &&
+                Instance->IsExtensionEnabled(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) &&
+                PhysicalDevice->IsExtensionSupported(VK_KHR_SWAPCHAIN_EXTENSION_NAME) &&
+                PhysicalDevice->IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+                PhysicalDevice->IsExtensionSupported(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME) &&
+                DeviceExtFeatures.PresentId2.presentId2 != VK_FALSE &&
+                DeviceExtFeatures.PresentWait2.presentWait2 != VK_FALSE)
+            {
+                DeviceExtensions.push_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+                DeviceExtensions.push_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+
+                EnabledExtFeats.PresentId2   = DeviceExtFeatures.PresentId2;
+                EnabledExtFeats.PresentWait2 = DeviceExtFeatures.PresentWait2;
+
+                *NextExt = &EnabledExtFeats.PresentId2;
+                NextExt  = &EnabledExtFeats.PresentId2.pNext;
+                *NextExt = &EnabledExtFeats.PresentWait2;
+                NextExt  = &EnabledExtFeats.PresentWait2.pNext;
+            }
+
             // Append user-defined features
             *NextExt = EngineCI.pDeviceExtensionFeatures;
         }

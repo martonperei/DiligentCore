@@ -128,6 +128,13 @@ private:
     bool     m_VSyncEnabled    = true;
     bool     m_ImageAcquired   = false;
     Uint32   m_FrameIndex      = 1;
+
+    bool     m_PresentWait2Supported = false;
+    uint64_t m_PresentId             = 0;
+    // The IDs of the last two presents in a row that succeeded: the previous one, and the one before
+    // it, which the next present waits for. Zero means none.
+    uint64_t m_PrevPresentId = 0;
+    uint64_t m_WaitPresentId = 0;
 };
 
 } // namespace Diligent
