@@ -191,6 +191,11 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
     RenderDeviceVkImpl*                    pRenderDeviceVk = m_pRenderDevice.RawPtr<RenderDeviceVkImpl>();
     const VulkanUtilities::PhysicalDevice& PhysicalDevice  = pRenderDeviceVk->GetPhysicalDevice();
     VkPhysicalDevice                       vkDeviceHandle  = PhysicalDevice.GetVkDeviceHandle();
+    m_PresentWait2Supported = false;
+    m_PresentId             = 0;
+    m_PrevPresentId         = 0;
+    m_WaitPresentId         = 0;
+
     // Get the list of VkFormats that are supported:
     uint32_t formatCount = 0;
 
@@ -490,6 +495,40 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
     const VulkanUtilities::LogicalDevice& LogicalDevice = pRenderDeviceVk->GetLogicalDevice();
     VkDevice                              vkDevice      = pRenderDeviceVk->GetVkDevice();
 
+#if DILIGENT_USE_VOLK
+    if (m_VSyncEnabled &&
+        vkGetPhysicalDeviceSurfaceCapabilities2KHR != nullptr &&
+        vkWaitForPresent2KHR != nullptr &&
+        m_Instance->IsExtensionEnabled(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) &&
+        LogicalDevice.GetEnabledExtFeatures().PresentId2.presentId2 != VK_FALSE &&
+        LogicalDevice.GetEnabledExtFeatures().PresentWait2.presentWait2 != VK_FALSE)
+    {
+        VkPhysicalDeviceSurfaceInfo2KHR surfaceInfo{};
+        surfaceInfo.sType   = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR;
+        surfaceInfo.surface = m_VkSurface;
+
+        VkSurfaceCapabilitiesPresentId2KHR presentId2Caps{};
+        presentId2Caps.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR;
+
+        VkSurfaceCapabilitiesPresentWait2KHR presentWait2Caps{};
+        presentWait2Caps.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR;
+        presentWait2Caps.pNext = &presentId2Caps;
+
+        VkSurfaceCapabilities2KHR surfCaps2{};
+        surfCaps2.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR;
+        surfCaps2.pNext = &presentWait2Caps;
+
+        if (vkGetPhysicalDeviceSurfaceCapabilities2KHR(vkDeviceHandle, &surfaceInfo, &surfCaps2) == VK_SUCCESS &&
+            presentId2Caps.presentId2Supported != VK_FALSE &&
+            presentWait2Caps.presentWait2Supported != VK_FALSE)
+        {
+            swapchain_ci.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+            m_PresentWait2Supported = true;
+            LOG_INFO_MESSAGE("Using VK_KHR_present_wait2 swap chain presentation wait");
+        }
+    }
+#endif
+
     err = vkCreateSwapchainKHR(vkDevice, &swapchain_ci, NULL, &m_VkSwapChain);
     CHECK_VK_ERROR_AND_THROW(err, "Failed to create Vulkan swapchain");
 
@@ -717,15 +756,29 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
     pImmediateCtxVk->EnqueueSignal(m_FrameCompleteFence, m_FrameIndex++);
     pImmediateCtxVk->Flush();
 
+    const bool EnableVSync = SyncInterval != 0;
+
     if (!m_IsMinimized)
     {
         VkResult Result = VK_ERROR_OUT_OF_DATE_KHR;
         // Only present if the image was acquired successfully
         if (m_ImageAcquired)
         {
+            uint64_t        presentId = 0;
+            VkPresentId2KHR presentIdInfo{};
+
             VkPresentInfoKHR PresentInfo{};
             PresentInfo.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
             PresentInfo.pNext              = nullptr;
+            if (m_PresentWait2Supported)
+            {
+                presentId                    = ++m_PresentId;
+                presentIdInfo.sType          = VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR;
+                presentIdInfo.pNext          = nullptr;
+                presentIdInfo.swapchainCount = 1;
+                presentIdInfo.pPresentIds    = &presentId;
+                PresentInfo.pNext            = &presentIdInfo;
+            }
             PresentInfo.waitSemaphoreCount = 1;
             // Unlike fences or events, the act of waiting for a semaphore also unsignals that semaphore
             VkSemaphore WaitSemaphore[] = {DrawCompleteSemaphore->Get()};
@@ -741,6 +794,47 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
                     pCmdQueueVk->Present(PresentInfo);
                 } //
             );
+
+#if DILIGENT_USE_VOLK
+            if (m_PresentWait2Supported)
+            {
+                if (Result == VK_SUCCESS)
+                {
+                    VkResult waitRes = VK_SUCCESS;
+                    // vkAcquireNextImageKHR can return without a host wait. A wait on the present before
+                    // the previous one paces the host to scanout with two frames queued ahead. With one
+                    // frame queued ahead, a frame whose work nears one refresh misses it.
+                    if (EnableVSync && m_WaitPresentId != 0)
+                    {
+                        VkPresentWait2InfoKHR waitInfo{};
+                        waitInfo.sType     = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR;
+                        waitInfo.pNext     = nullptr;
+                        waitInfo.presentId = m_WaitPresentId;
+                        waitInfo.timeout   = 500'000'000ULL;
+
+                        waitRes = vkWaitForPresent2KHR(pDeviceVk->GetVkDevice(), m_VkSwapChain, &waitInfo);
+                        if (waitRes == VK_ERROR_OUT_OF_DATE_KHR ||
+                            waitRes == VK_ERROR_SURFACE_LOST_KHR ||
+                            waitRes == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
+                        {
+                            Result = VK_ERROR_OUT_OF_DATE_KHR;
+                        }
+                        else if (waitRes < 0)
+                        {
+                            LOG_ERROR_MESSAGE("vkWaitForPresent2KHR failed: ", VulkanUtilities::VkResultToString(waitRes));
+                        }
+                    }
+                    const bool Queued = Result == VK_SUCCESS && waitRes >= 0;
+                    m_WaitPresentId   = Queued ? m_PrevPresentId : 0;
+                    m_PrevPresentId   = Queued ? presentId : 0;
+                }
+                else
+                {
+                    m_PrevPresentId = 0;
+                    m_WaitPresentId = 0;
+                }
+            }
+#endif
         }
 
         if (Result == VK_SUBOPTIMAL_KHR || Result == VK_ERROR_OUT_OF_DATE_KHR)
@@ -765,8 +859,6 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
         ++m_SemaphoreIndex;
         if (m_SemaphoreIndex >= m_SwapChainDesc.BufferCount)
             m_SemaphoreIndex = 0;
-
-        bool EnableVSync = SyncInterval != 0;
 
         VkResult res = (m_VSyncEnabled == EnableVSync) ? AcquireNextImage(pImmediateCtxVk) : VK_ERROR_OUT_OF_DATE_KHR;
         if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR)
@@ -979,6 +1071,11 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
     }
 
     m_IsMinimized = (NewWidth == 0 && NewHeight == 0);
+    if (m_IsMinimized)
+    {
+        m_PrevPresentId = 0;
+        m_WaitPresentId = 0;
+    }
 }
 
 

@@ -443,6 +443,8 @@ Instance::Instance(const CreateInfo& CI) :
     if (IsExtensionAvailable(VK_KHR_SURFACE_EXTENSION_NAME))
     {
         InstanceExtensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+        if (IsExtensionAvailable(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
+            InstanceExtensions.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
 
         // Enable only available surface extensions. Compiled-in window system support does not
         // imply runtime availability (e.g. RenderDoc may not expose Wayland support).
@@ -504,7 +506,13 @@ Instance::Instance(const CreateInfo& CI) :
             if (ExtName == nullptr)
                 continue;
             if (IsExtensionAvailable(ExtName))
-                InstanceExtensions.push_back(ExtName);
+            {
+                const bool AlreadyAdded = std::any_of(
+                    InstanceExtensions.begin(), InstanceExtensions.end(),
+                    [ExtName](const char* Enabled) { return strcmp(Enabled, ExtName) == 0; });
+                if (!AlreadyAdded)
+                    InstanceExtensions.push_back(ExtName);
+            }
             else
                 LOG_WARNING_MESSAGE("Extension ", ExtName, " is not available");
         }

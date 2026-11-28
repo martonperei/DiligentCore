@@ -74,6 +74,8 @@ public:
         VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR     PipelineExecutableProperties     = {};
         VkPhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR ShaderRelaxedExtendedInstruction = {};
         VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures      ShaderDemoteToHelperInvocation   = {}; // Vulkan 1.3 core
+        VkPhysicalDevicePresentId2FeaturesKHR                       PresentId2                       = {};
+        VkPhysicalDevicePresentWait2FeaturesKHR                     PresentWait2                     = {};
 
 
         bool Spirv14               = false; // Ray tracing requires Vulkan 1.2 or SPIRV 1.4 extension

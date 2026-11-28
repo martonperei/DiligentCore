@@ -404,6 +404,20 @@ PhysicalDevice::PhysicalDevice(const CreateInfo& CI) :
             m_ExtProperties.HostImageCopy.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES_EXT;
         }
 
+        if (IsExtensionSupported(VK_KHR_PRESENT_ID_2_EXTENSION_NAME))
+        {
+            *NextFeat                      = &m_ExtFeatures.PresentId2;
+            NextFeat                       = &m_ExtFeatures.PresentId2.pNext;
+            m_ExtFeatures.PresentId2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+        }
+
+        if (IsExtensionSupported(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME))
+        {
+            *NextFeat                        = &m_ExtFeatures.PresentWait2;
+            NextFeat                         = &m_ExtFeatures.PresentWait2.pNext;
+            m_ExtFeatures.PresentWait2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR;
+        }
+
         // make sure that last pNext is null
         *NextFeat = nullptr;
         *NextProp = nullptr;
