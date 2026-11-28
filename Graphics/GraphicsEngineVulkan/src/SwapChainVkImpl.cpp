@@ -58,6 +58,7 @@ SwapChainVkImpl::SwapChainVkImpl(IReferenceCounters*  pRefCounters,
     AcquireNextImage(pDeviceContextVk);
     // Note that the image may be immediately out of date.
     // https://github.com/DiligentGraphics/DiligentCore/issues/632
+    UpdateStandInBackBuffer();
 
     FenceDesc FenceCI;
     FenceCI.Name = "Swap chain frame complete fence";
@@ -854,7 +855,8 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
         pDeviceVk->ReleaseStaleResources();
     }
 
-    if (!m_IsMinimized)
+    // While the recreation is deferred, the present above tries it again, because no image is acquired.
+    if (!m_IsMinimized && !m_RecreationDeferred)
     {
         ++m_SemaphoreIndex;
         if (m_SemaphoreIndex >= m_SwapChainDesc.BufferCount)
@@ -867,19 +869,23 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
             RecreateVulkanSwapchain(pImmediateCtxVk);
             m_SemaphoreIndex = m_SwapChainDesc.BufferCount - 1; // To start with 0 index when acquire next image
 
-            res = AcquireNextImage(pImmediateCtxVk);
+            if (!m_RecreationDeferred)
+                res = AcquireNextImage(pImmediateCtxVk);
 
 #if PLATFORM_APPLE
             // For some reason, on MoltenVk we may get VK_SUBOPTIMAL_KHR first time we
             // acquire the image after the swap chain has been recreated.
             // Recreating it yet again seems to fix the problem.
-            if (res == VK_SUBOPTIMAL_KHR)
+            if (res == VK_SUBOPTIMAL_KHR && !m_RecreationDeferred)
             {
                 RecreateVulkanSwapchain(pImmediateCtxVk);
-                res = AcquireNextImage(pImmediateCtxVk);
+                if (!m_RecreationDeferred)
+                    res = AcquireNextImage(pImmediateCtxVk);
             }
 #endif
         }
+        if (m_RecreationDeferred)
+            ThrottleFrameSubmission();
         // The image may still be out of date if the window keeps changing size
     }
     else
@@ -888,6 +894,36 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
         // https://github.com/DiligentGraphics/DiligentSamples/issues/234
         ThrottleFrameSubmission();
     }
+
+    UpdateStandInBackBuffer();
+}
+
+void SwapChainVkImpl::UpdateStandInBackBuffer()
+{
+    if (m_ImageAcquired)
+    {
+        m_pStandInBackBufferRTV.Release();
+        return;
+    }
+    if (m_pStandInBackBufferRTV)
+    {
+        const TextureDesc& StandInDesc = m_pStandInBackBufferRTV->GetTexture()->GetDesc();
+        if (StandInDesc.Width == m_SwapChainDesc.Width && StandInDesc.Height == m_SwapChainDesc.Height)
+            return;
+    }
+
+    TextureDesc StandInDesc;
+    StandInDesc.Name      = "Stand-in back buffer";
+    StandInDesc.Type      = RESOURCE_DIM_TEX_2D;
+    StandInDesc.Width     = m_SwapChainDesc.Width;
+    StandInDesc.Height    = m_SwapChainDesc.Height;
+    StandInDesc.Format    = m_SwapChainDesc.ColorBufferFormat;
+    StandInDesc.BindFlags = SwapChainUsageFlagsToBindFlags(m_SwapChainDesc.Usage);
+    StandInDesc.MipLevels = 1;
+
+    RefCntAutoPtr<ITexture> pStandInTex;
+    m_pRenderDevice->CreateTexture(StandInDesc, nullptr, &pStandInTex);
+    m_pStandInBackBufferRTV = RefCntAutoPtr<ITextureViewVk>(pStandInTex->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET), IID_TextureViewVk);
 }
 
 void SwapChainVkImpl::ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateCtxVk, bool DestroyVkSwapChain)
@@ -945,8 +981,32 @@ void SwapChainVkImpl::ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateC
     }
 }
 
+bool SwapChainVkImpl::SurfaceHasArea() const
+{
+    const RenderDeviceVkImpl* pDeviceVk        = m_pRenderDevice.ConstPtr<RenderDeviceVkImpl>();
+    VkSurfaceCapabilitiesKHR  surfCapabilities = {};
+    // A failed query, such as a lost surface, is left to the recreation, which handles it.
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pDeviceVk->GetPhysicalDevice().GetVkDeviceHandle(), m_VkSurface, &surfCapabilities) != VK_SUCCESS)
+        return true;
+    return surfCapabilities.maxImageExtent.width != 0 && surfCapabilities.maxImageExtent.height != 0;
+}
+
 void SwapChainVkImpl::RecreateVulkanSwapchain(DeviceContextVkImpl* pImmediateCtxVk)
 {
+    // A surface whose maxImageExtent is zero, as a minimized Win32 window has, admits no swap chain
+    // (VUID-VkSwapchainCreateInfoKHR-pNext-07781). The window can minimize before the application
+    // calls Resize(0, 0), so a present or an acquire can report the swap chain out of date first.
+    // Keep the old swap chain until the surface has area again, and treat none of its images as
+    // acquired. A present releases its image even when it fails. An image that is still acquired
+    // at a resize stays unused until the old swap chain retires. The stand-in back buffer takes
+    // the application's rendering meanwhile.
+    m_RecreationDeferred = !SurfaceHasArea();
+    if (m_RecreationDeferred)
+    {
+        m_ImageAcquired = false;
+        return;
+    }
+
     // Do not destroy Vulkan swap chain as we will use it as oldSwapchain parameter.
     ReleaseSwapChainResources(pImmediateCtxVk, /*DestroyVkSwapChain*/ false);
 
@@ -1048,6 +1108,10 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
     if (TSwapChainBase::Resize(NewWidth, NewHeight, NewPreTransform))
         RecreateSwapChain = true;
 
+    // A window restored at its old size gets no new size, but a deferred recreation is still due.
+    if (m_RecreationDeferred && NewWidth != 0 && NewHeight != 0)
+        RecreateSwapChain = true;
+
     if (RecreateSwapChain)
     {
         RefCntAutoPtr<IDeviceContext> pDeviceContext = m_wpDeviceContext.Lock();
@@ -1060,7 +1124,8 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
                 // RecreateVulkanSwapchain() unbinds default FB
                 RecreateVulkanSwapchain(pImmediateCtxVk);
 
-                AcquireNextImage(pImmediateCtxVk);
+                if (!m_RecreationDeferred)
+                    AcquireNextImage(pImmediateCtxVk);
                 // The image may be immediately out of date if the window keeps being resized
             }
             catch (const std::runtime_error&)
@@ -1076,6 +1141,8 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
         m_PrevPresentId = 0;
         m_WaitPresentId = 0;
     }
+
+    UpdateStandInBackBuffer();
 }
 
 
