@@ -63,7 +63,8 @@ public:
     }
 
     virtual bool DILIGENT_CALL_TYPE CreateShader(const ShaderCreateInfo& ShaderCI,
-                                                 IShader**               ppShader) override final;
+                                                 IShader**               ppShader,
+                                                 IDataBlob**             ppCompilerOutput = nullptr) override final;
 
     virtual bool DILIGENT_CALL_TYPE CreateGraphicsPipelineState(
         const GraphicsPipelineStateCreateInfo& PSOCreateInfo,
@@ -114,7 +115,8 @@ public:
     virtual Uint32 DILIGENT_CALL_TYPE GetNumStatesBeingArchived() override final;
 
     bool CreateShaderInternal(const ShaderCreateInfo& ShaderCI,
-                              IShader**               ppShader);
+                              IShader**               ppShader,
+                              IDataBlob**             ppCompilerOutput = nullptr);
 
     template <typename CreateInfoType>
     bool CreatePipelineStateInternal(const CreateInfoType& PSOCreateInfo,

@@ -191,14 +191,18 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
 
     /// Creates a shader object from cached data.
 
-    /// \param [in]  ShaderCI - Shader create info, see Diligent::ShaderCreateInfo for details.
-    /// \param [out] ppShader - Address of the memory location where a pointer to the created
-    ///                         shader object will be written.
+    /// \param [in]  ShaderCI         - Shader create info, see Diligent::ShaderCreateInfo for details.
+    /// \param [out] ppShader         - Address of the memory location where a pointer to the created
+    ///                                 shader object will be written.
+    /// \param [out] ppCompilerOutput - Address of the memory location where a pointer to the
+    ///                                 shader compiler output will be written.
+    ///                                 If null, the output will be ignored.
     ///
     /// \return     true if the shader was loaded from the cache, and false otherwise.
     VIRTUAL bool METHOD(CreateShader)(THIS_
                                       const ShaderCreateInfo REF ShaderCI,
-                                      IShader**                  ppShader) PURE;
+                                      IShader**                  ppShader,
+                                      IDataBlob**                ppCompilerOutput DEFAULT_VALUE(nullptr)) PURE;
 
     /// Creates a graphics pipeline state object from cached data.
 

@@ -41,7 +41,7 @@ void TestRenderStateCacheCInterface()
     IRenderStateCache_Load(pCache, (IDataBlob*)NULL, 1234, true);
 
     IShader* pShader = NULL;
-    IRenderStateCache_CreateShader(pCache, (ShaderCreateInfo*)NULL, &pShader);
+    IRenderStateCache_CreateShader(pCache, (ShaderCreateInfo*)NULL, &pShader, (IDataBlob**)NULL);
 
     IPipelineState* pPSO = NULL;
     IRenderStateCache_CreateGraphicsPipelineState(pCache, (GraphicsPipelineStateCreateInfo*)NULL, &pPSO);
