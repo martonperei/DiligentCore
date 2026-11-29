@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "Archiver.h"
@@ -129,13 +130,17 @@ RefCntAutoPtr<IShader> RenderStateCacheImpl::FindReloadableShader(IShader* pShad
 {
     std::lock_guard<std::mutex> Guard{m_ReloadableShadersMtx};
 
-    auto it = m_ReloadableShaders.find(pShader->GetUniqueID());
+    const UniqueIdentifier ShaderID = pShader->GetUniqueID();
+    auto                   it       = m_ReloadableShaders.find(ShaderID);
     if (it == m_ReloadableShaders.end())
         return {};
 
     auto pReloadableShader = it->second.Lock();
-    if (!pReloadableShader)
+    if (!pReloadableShader || pReloadableShader->GetUniqueID() != ShaderID)
+    {
         m_ReloadableShaders.erase(it);
+        return {};
+    }
 
     return pReloadableShader;
 }
@@ -267,13 +272,15 @@ bool RenderStateCacheImpl::CreateShader(const ShaderCreateInfo& ShaderCI,
     if (m_CI.EnableHotReload)
     {
         // Wrap shader in a reloadable shader object
+        const UniqueIdentifier ShaderID = pShader->GetUniqueID();
         {
             std::lock_guard<std::mutex> Guard{m_ReloadableShadersMtx};
 
-            auto it = m_ReloadableShaders.find(pShader->GetUniqueID());
+            auto it = m_ReloadableShaders.find(ShaderID);
             if (it != m_ReloadableShaders.end())
             {
-                if (RefCntAutoPtr<IShader> pReloadableShader = it->second.Lock())
+                RefCntAutoPtr<IShader> pReloadableShader = it->second.Lock();
+                if (pReloadableShader && pReloadableShader->GetUniqueID() == ShaderID)
                     *ppShader = pReloadableShader.Detach();
                 else
                     m_ReloadableShaders.erase(it);
@@ -302,8 +309,11 @@ bool RenderStateCacheImpl::CreateShader(const ShaderCreateInfo& ShaderCI,
             }
             ReloadableShader::Create(this, pShader, _ShaderCI, ppShader);
 
-            std::lock_guard<std::mutex> Guard{m_ReloadableShadersMtx};
-            m_ReloadableShaders.emplace(pShader->GetUniqueID(), RefCntWeakPtr<IShader>{*ppShader});
+            if (*ppShader != nullptr)
+            {
+                std::lock_guard<std::mutex> Guard{m_ReloadableShadersMtx};
+                m_ReloadableShaders[ShaderID] = RefCntWeakPtr<IShader>{*ppShader};
+            }
         }
     }
     else
@@ -998,7 +1008,9 @@ Uint32 RenderStateCacheImpl::Reload(ReloadGraphicsPipelineCallbackType ReloadGra
     // Reload all shaders first
     {
         std::lock_guard<std::mutex> Guard{m_ReloadableShadersMtx};
-        for (auto shader_it : m_ReloadableShaders)
+
+        std::vector<std::pair<UniqueIdentifier, RefCntWeakPtr<IShader>>> RekeyedShaders;
+        for (const auto& shader_it : m_ReloadableShaders)
         {
             if (RefCntAutoPtr<IShader> pShader = shader_it.second.Lock())
             {
@@ -1007,12 +1019,30 @@ Uint32 RenderStateCacheImpl::Reload(ReloadGraphicsPipelineCallbackType ReloadGra
                 {
                     if (pReloadableShader->Reload())
                         ++NumStatesReloaded;
+
+                    const UniqueIdentifier CurrentID = pReloadableShader->GetUniqueID();
+                    if (CurrentID != shader_it.first)
+                        RekeyedShaders.emplace_back(CurrentID, shader_it.second);
                 }
                 else
                 {
                     UNEXPECTED("Shader object is not a ReloadableShader");
                 }
             }
+        }
+
+        for (auto it = m_ReloadableShaders.begin(); it != m_ReloadableShaders.end();)
+        {
+            RefCntAutoPtr<IShader> pShader = it->second.Lock();
+            if (!pShader || pShader->GetUniqueID() != it->first)
+                it = m_ReloadableShaders.erase(it);
+            else
+                ++it;
+        }
+
+        for (auto& Rekeyed : RekeyedShaders)
+        {
+            m_ReloadableShaders[Rekeyed.first] = std::move(Rekeyed.second);
         }
     }
 
