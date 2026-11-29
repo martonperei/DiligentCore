@@ -162,8 +162,9 @@ struct OpenShaderIncludeResult
 };
 
 /// Tries to open an include using the local path first and the search path as fallback.
-inline OpenShaderIncludeResult OpenShaderInclude(ShaderIncludePathCandidates      Candidates,
-                                                 IShaderSourceInputStreamFactory* pStreamFactory)
+inline OpenShaderIncludeResult OpenShaderInclude(ShaderIncludePathCandidates             Candidates,
+                                                 IShaderSourceInputStreamFactory*        pStreamFactory,
+                                                 CREATE_SHADER_SOURCE_INPUT_STREAM_FLAGS Flags = CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE)
 {
     OpenShaderIncludeResult Result;
 
@@ -171,17 +172,17 @@ inline OpenShaderIncludeResult OpenShaderInclude(ShaderIncludePathCandidates    
     {
         if (!Candidates.LocalPath.empty())
         {
-            const CREATE_SHADER_SOURCE_INPUT_STREAM_FLAGS Flags = Candidates.SearchPath.empty() ?
-                CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE :
+            const CREATE_SHADER_SOURCE_INPUT_STREAM_FLAGS LocalFlags = Candidates.SearchPath.empty() ?
+                Flags :
                 CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_SILENT;
-            pStreamFactory->CreateInputStream2(Candidates.LocalPath.c_str(), Flags, &Result.pStream);
+            pStreamFactory->CreateInputStream2(Candidates.LocalPath.c_str(), LocalFlags, &Result.pStream);
             if (Result.pStream != nullptr)
                 Result.FilePath = std::move(Candidates.LocalPath);
         }
 
         if (Result.pStream == nullptr && !Candidates.SearchPath.empty())
         {
-            pStreamFactory->CreateInputStream(Candidates.SearchPath.c_str(), &Result.pStream);
+            pStreamFactory->CreateInputStream2(Candidates.SearchPath.c_str(), Flags, &Result.pStream);
             if (Result.pStream != nullptr)
                 Result.FilePath = std::move(Candidates.SearchPath);
         }

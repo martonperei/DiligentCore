@@ -271,7 +271,8 @@ static ShaderSourceFileData ReadShaderSourceStream(IFileStream* pSourceStream)
 ShaderSourceFileData ReadShaderSourceFile(const char*                      SourceCode,
                                           size_t                           SourceLength,
                                           IShaderSourceInputStreamFactory* pShaderSourceStreamFactory,
-                                          const char*                      FilePath) noexcept(false)
+                                          const char*                      FilePath,
+                                          bool                             LogError) noexcept(false)
 {
     ShaderSourceFileData SourceData;
     if (SourceCode != nullptr)
@@ -287,9 +288,17 @@ ShaderSourceFileData ReadShaderSourceFile(const char*                      Sourc
             if (FilePath != nullptr)
             {
                 RefCntAutoPtr<IFileStream> pSourceStream;
-                pShaderSourceStreamFactory->CreateInputStream(FilePath, &pSourceStream);
+                pShaderSourceStreamFactory->CreateInputStream2(
+                    FilePath,
+                    LogError ? CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE : CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_SILENT,
+                    &pSourceStream);
                 if (pSourceStream == nullptr)
-                    LOG_ERROR_AND_THROW("Failed to load shader source file '", FilePath, '\'');
+                {
+                    if (LogError)
+                        LOG_ERROR_AND_THROW("Failed to load shader source file '", FilePath, '\'');
+                    else
+                        throw std::runtime_error{"Failed to load shader source file"};
+                }
 
                 SourceData = ReadShaderSourceStream(pSourceStream);
             }
@@ -473,7 +482,8 @@ template <typename IncludeHandlerType>
 void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
                                const ShaderSourceFileData&      SourceData,
                                std::unordered_set<std::string>& Includes,
-                               IncludeHandlerType&&             IncludeHandler) noexcept(false)
+                               IncludeHandlerType&&             IncludeHandler,
+                               bool                             LogError) noexcept(false)
 {
     ShaderIncludePreprocessInfo FileInfo;
     FileInfo.Source       = SourceData.Source;
@@ -485,9 +495,17 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
         [&](const std::string& IncludeName, bool IsLocalInclude, size_t /*Start*/, size_t /*End*/) //
         {
             ShaderIncludePathCandidates Candidates = GetShaderIncludePathCandidates(ShaderCI.FilePath, IncludeName.c_str(), IsLocalInclude);
-            OpenShaderIncludeResult     Include    = OpenShaderInclude(std::move(Candidates), ShaderCI.pShaderSourceStreamFactory);
+            OpenShaderIncludeResult     Include    = OpenShaderInclude(
+                std::move(Candidates),
+                ShaderCI.pShaderSourceStreamFactory,
+                LogError ? CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE : CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_SILENT);
             if (!Include)
-                LOG_ERROR_AND_THROW("Failed to load shader include file '", IncludeName, '\'');
+            {
+                if (LogError)
+                    LOG_ERROR_AND_THROW("Failed to load shader include file '", IncludeName, '\'');
+                else
+                    throw std::runtime_error{"Failed to load shader include file"};
+            }
 
             if (!Includes.insert(Include.FilePath).second)
                 return;
@@ -497,7 +515,7 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
             IncludeCI.Source                             = nullptr;
             IncludeCI.SourceLength                       = 0;
             const ShaderSourceFileData IncludeSourceData = ReadShaderSourceStream(Include.pStream);
-            ProcessShaderIncludesImpl(IncludeCI, IncludeSourceData, Includes, IncludeHandler);
+            ProcessShaderIncludesImpl(IncludeCI, IncludeSourceData, Includes, IncludeHandler, LogError);
         },
         std::bind(ProcessIncludeErrorHandler, ShaderCI, std::placeholders::_1));
 
@@ -505,7 +523,9 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
         IncludeHandler(FileInfo);
 }
 
-bool ProcessShaderIncludes(const ShaderCreateInfo& ShaderCI, std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler) noexcept
+bool ProcessShaderIncludes(const ShaderCreateInfo&                                  ShaderCI,
+                           std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler,
+                           bool                                                    LogError) noexcept
 {
     try
     {
@@ -513,18 +533,20 @@ bool ProcessShaderIncludes(const ShaderCreateInfo& ShaderCI, std::function<void(
         std::unordered_set<std::string> Includes;
         if (const Char* FilePath = NormalizedShaderCI.GetFilePath())
             Includes.emplace(FilePath);
-        const ShaderSourceFileData SourceData = ReadShaderSourceFile(NormalizedShaderCI);
-        ProcessShaderIncludesImpl(NormalizedShaderCI, SourceData, Includes, IncludeHandler);
+        const ShaderSourceFileData SourceData = ReadShaderSourceFile(NormalizedShaderCI, LogError);
+        ProcessShaderIncludesImpl(NormalizedShaderCI, SourceData, Includes, IncludeHandler, LogError);
         return true;
     }
     catch (const std::pair<std::string, std::string>& ErrInfo)
     {
-        LOG_ERROR_MESSAGE("Failed to process includes in ", ErrInfo.first, ": ", ErrInfo.second);
+        if (LogError)
+            LOG_ERROR_MESSAGE("Failed to process includes in ", ErrInfo.first, ": ", ErrInfo.second);
         return false;
     }
     catch (...)
     {
-        LOG_ERROR_MESSAGE("Failed to process includes in shader '", (ShaderCI.Desc.Name != nullptr ? ShaderCI.Desc.Name : ""), "'.");
+        if (LogError)
+            LOG_ERROR_MESSAGE("Failed to process includes in shader '", (ShaderCI.Desc.Name != nullptr ? ShaderCI.Desc.Name : ""), "'.");
         return false;
     }
 }
