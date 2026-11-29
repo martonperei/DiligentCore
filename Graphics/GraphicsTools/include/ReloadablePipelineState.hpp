@@ -103,6 +103,8 @@ private:
 
     // The pipeline the last reload created, which replaces the current one when CommitReload() finds it ready
     RefCntAutoPtr<IPipelineState> m_pPendingPipeline;
+
+    bool m_ReloadFailed = false;
 };
 
 } // namespace Diligent
