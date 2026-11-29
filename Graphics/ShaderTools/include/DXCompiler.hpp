@@ -101,6 +101,10 @@ struct IDXCompiler
         /// add the text of every file that pShaderSourceStreamFactory supplied to its DebugSource. DXC adds the text of
         /// the main source alone, and reads the text of an included file from the file system by its name.
         bool AddIncludedSourceText = false;
+
+        /// Run IDxcCompiler::Preprocess before IDxcCompiler::Compile and return on preprocessor failure so DXC
+        /// does not enter semantic analysis after a fatal preprocessor error.
+        bool PreprocessFirst = false;
     };
     /// Compiles HLSL source code to DXIL or SPIRV.
     ///

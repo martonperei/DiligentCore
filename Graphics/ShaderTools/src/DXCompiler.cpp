@@ -525,6 +525,41 @@ bool DXCompilerImpl::Compile(const CompileAttribs& Attribs)
         CComPtr<IDxcBlobEncoding> pSourceBlob;
         CHECK_D3D_RESULT(pdxcLibrary->CreateBlobWithEncodingFromPinned(Attribs.Source, UINT32{Attribs.SourceLength}, CP_UTF8, &pSourceBlob), "Failed to create DXC Blob Encoding");
 
+        if (Attribs.PreprocessFirst)
+        {
+            DxcIncludeHandlerImpl PreprocessIncludeHandler{Attribs.pShaderSourceStreamFactory, pdxcLibrary};
+
+            CComPtr<IDxcOperationResult> pdxcPreprocessResult;
+            hr = pdxcCompiler->Preprocess(
+                pSourceBlob,
+                Attribs.SourceName != nullptr ? Attribs.SourceName : L"",
+                Attribs.pArgs, UINT32{Attribs.ArgsCount},
+                Attribs.pDefines, UINT32{Attribs.DefinesCount},
+                Attribs.pShaderSourceStreamFactory ? &PreprocessIncludeHandler : nullptr,
+                &pdxcPreprocessResult);
+
+            if (SUCCEEDED(hr))
+            {
+                HRESULT status = E_FAIL;
+                if (SUCCEEDED(pdxcPreprocessResult->GetStatus(&status)))
+                    hr = status;
+            }
+
+            if (FAILED(hr))
+            {
+                if (pdxcPreprocessResult)
+                {
+                    CComPtr<IDxcBlobEncoding> pErrorsBlob;
+                    CComPtr<IDxcBlobEncoding> pErrorsBlobUtf8;
+                    if (SUCCEEDED(pdxcPreprocessResult->GetErrorBuffer(&pErrorsBlob)) && SUCCEEDED(pdxcLibrary->GetBlobAsUtf8(pErrorsBlob, &pErrorsBlobUtf8)))
+                    {
+                        pErrorsBlobUtf8->QueryInterface(IID_PPV_ARGS(Attribs.ppCompilerOutput));
+                    }
+                }
+                return false;
+            }
+        }
+
         DxcIncludeHandlerImpl IncludeHandler{Attribs.pShaderSourceStreamFactory, pdxcLibrary};
 
         CComPtr<IDxcOperationResult> pdxcResult;
@@ -1073,6 +1108,7 @@ void DXCompilerImpl::Compile(const ShaderCreateInfo& ShaderCI,
     CA.ppBlobOut                  = &pDXIL;
     CA.ppCompilerOutput           = &pDxcLog;
     CA.AddIncludedSourceText      = DebugInfo && m_Library.GetTarget() == DXCompilerTarget::Vulkan;
+    CA.PreprocessFirst            = (ShaderCI.Source != nullptr || ShaderCI.FilePath != nullptr) && !ProcessShaderIncludes(ShaderCI, {}, false);
 
     bool result = Compile(CA);
     HandleHLSLCompilerResult(result, pDxcLog.p, Source, ShaderCI.Desc.Name, ppCompilerOutput);

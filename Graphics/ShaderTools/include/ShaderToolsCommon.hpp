@@ -106,11 +106,12 @@ struct ShaderSourceFileData
 ShaderSourceFileData ReadShaderSourceFile(const char*                      SourceCode,
                                           size_t                           SourceLength,
                                           IShaderSourceInputStreamFactory* pShaderSourceStreamFactory,
-                                          const char*                      FilePath) noexcept(false);
+                                          const char*                      FilePath,
+                                          bool                             LogError = true) noexcept(false);
 
-inline ShaderSourceFileData ReadShaderSourceFile(const ShaderCreateInfo& ShaderCI) noexcept(false)
+inline ShaderSourceFileData ReadShaderSourceFile(const ShaderCreateInfo& ShaderCI, bool LogError = true) noexcept(false)
 {
-    return ReadShaderSourceFile(ShaderCI.Source, ShaderCI.SourceLength, ShaderCI.pShaderSourceStreamFactory, ShaderCI.FilePath);
+    return ReadShaderSourceFile(ShaderCI.Source, ShaderCI.SourceLength, ShaderCI.pShaderSourceStreamFactory, ShaderCI.FilePath, LogError);
 }
 
 /// Appends #line 1 directive to the source string to make sure that the error messages
@@ -137,7 +138,9 @@ struct ShaderIncludePreprocessInfo
 /// The function recursively finds all include files in the shader and calls the
 /// IncludeHandler function for all source files, including the original one.
 /// Includes are processed in a depth-first order such that original source file is processed last.
-bool ProcessShaderIncludes(const ShaderCreateInfo& ShaderCI, std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler) noexcept;
+bool ProcessShaderIncludes(const ShaderCreateInfo&                                  ShaderCI,
+                           std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler,
+                           bool                                                    LogError = true) noexcept;
 
 ///  Unrolls all include files into a single file
 std::string UnrollShaderIncludes(const ShaderCreateInfo& ShaderCI) noexcept(false);
