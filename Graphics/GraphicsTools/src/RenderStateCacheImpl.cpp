@@ -252,8 +252,12 @@ RenderStateCacheImpl::RenderStateCacheImpl(IReferenceCounters*               pRe
     } while (false)
 
 bool RenderStateCacheImpl::CreateShader(const ShaderCreateInfo& ShaderCI,
-                                        IShader**               ppShader)
+                                        IShader**               ppShader,
+                                        IDataBlob**             ppCompilerOutput)
 {
+    if (ppCompilerOutput != nullptr)
+        *ppCompilerOutput = nullptr;
+
     if (ppShader == nullptr)
     {
         DEV_ERROR("ppShader must not be null");
@@ -265,7 +269,7 @@ bool RenderStateCacheImpl::CreateShader(const ShaderCreateInfo& ShaderCI,
 
     RefCntAutoPtr<IShader> pShader;
 
-    const bool FoundInCache = CreateShaderInternal(ShaderCI, &pShader);
+    const bool FoundInCache = CreateShaderInternal(ShaderCI, &pShader, ppCompilerOutput);
     if (!pShader)
         return false;
 
@@ -343,9 +347,12 @@ static void HashShaderCIByFileName(XXH128State& Hasher, const ShaderCreateInfo& 
 }
 
 bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI,
-                                                IShader**               ppShader)
+                                                IShader**               ppShader,
+                                                IDataBlob**             ppCompilerOutput)
 {
     VERIFY_EXPR(ppShader != nullptr && *ppShader == nullptr);
+    if (ppCompilerOutput != nullptr)
+        *ppCompilerOutput = nullptr;
 
     XXH128State Hasher;
 #ifdef DILIGENT_DEBUG
@@ -460,7 +467,7 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         ArchiveShaderCI.Desc.Name        = HashStr.c_str();
         ShaderArchiveInfo ArchiveInfo;
         ArchiveInfo.DeviceFlags = RenderDeviceTypeToArchiveDataFlag(m_DeviceType);
-        m_pSerializationDevice->CreateShader(ArchiveShaderCI, ArchiveInfo, &pArchivedShader);
+        m_pSerializationDevice->CreateShader(ArchiveShaderCI, ArchiveInfo, &pArchivedShader, ppCompilerOutput);
         if (pArchivedShader)
         {
             const SHADER_STATUS Status = pArchivedShader->GetStatus();
@@ -508,7 +515,8 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
 
     if (*ppShader == nullptr)
     {
-        m_pDevice->CreateShader(ShaderCI, ppShader);
+        m_pDevice->CreateShader(ShaderCI, ppShader,
+                                ppCompilerOutput == nullptr || *ppCompilerOutput == nullptr ? ppCompilerOutput : nullptr);
     }
 
     return false;

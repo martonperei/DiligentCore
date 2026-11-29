@@ -72,11 +72,17 @@ public:
         SaveCache();
     }
 
-    RefCntAutoPtr<IShader> CreateShader(const ShaderCreateInfo& ShaderCI) const noexcept(!ThrowOnError)
+    RefCntAutoPtr<IShader> CreateShader(const ShaderCreateInfo& ShaderCI,
+                                        IDataBlob**             ppCompilerOutput = nullptr) const noexcept(!ThrowOnError)
     {
-        return m_pCache ?
-            UnpackCachedObject<IShader>("shader", ShaderCI.Desc.Name, &IRenderStateCache::CreateShader, ShaderCI) :
-            TBase::CreateShader(ShaderCI);
+        RefCntAutoPtr<IShader> pShader;
+        if (m_pCache)
+            m_pCache->CreateShader(ShaderCI, &pShader, ppCompilerOutput);
+        else
+            this->GetDevice()->CreateShader(ShaderCI, &pShader, ppCompilerOutput);
+        if (!pShader && ThrowOnError)
+            LOG_ERROR_AND_THROW("Failed to create shader '", (ShaderCI.Desc.Name != nullptr ? ShaderCI.Desc.Name : "<unnamed>"), "'.");
+        return pShader;
     }
 
     RefCntAutoPtr<IPipelineState> CreateGraphicsPipelineState(const GraphicsPipelineStateCreateInfo& CreateInfo) const noexcept(!ThrowOnError)
