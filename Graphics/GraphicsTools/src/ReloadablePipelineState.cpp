@@ -170,9 +170,13 @@ bool ReloadablePipelineState::Reload(ReloadGraphicsPipelineCallbackType ReloadGr
         // A pending pipeline from an earlier reload that was never committed is replaced by the new one,
         // or dropped if the shaders changed back to those of the current pipeline.
         m_pPendingPipeline = m_pPipeline != pNewPSO ? pNewPSO : RefCntAutoPtr<IPipelineState>{};
+        m_ReloadFailed     = false;
     }
     else
     {
+        m_pPendingPipeline.Release();
+        m_ReloadFailed = true;
+
         const char* Name = CreateInfo.Get().PSODesc.Name;
         LOG_ERROR_MESSAGE("Failed to reload pipeline state '", (Name ? Name : "<unnamed>"), "'.");
     }
@@ -181,11 +185,20 @@ bool ReloadablePipelineState::Reload(ReloadGraphicsPipelineCallbackType ReloadGr
 
 PIPELINE_STATE_STATUS ReloadablePipelineState::GetReloadStatus(bool WaitForCompletion)
 {
-    return m_pPendingPipeline ? m_pPendingPipeline->GetStatus(WaitForCompletion) : PIPELINE_STATE_STATUS_UNINITIALIZED;
+    if (m_pPendingPipeline)
+        return m_pPendingPipeline->GetStatus(WaitForCompletion);
+
+    return m_ReloadFailed ? PIPELINE_STATE_STATUS_FAILED : PIPELINE_STATE_STATUS_UNINITIALIZED;
 }
 
 bool ReloadablePipelineState::CommitReload()
 {
+    if (m_ReloadFailed)
+    {
+        m_ReloadFailed = false;
+        return false;
+    }
+
     if (!m_pPendingPipeline)
         return false;
 
