@@ -81,18 +81,25 @@ Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
     std::array<std::unordered_map<size_t, Uint32>, static_cast<size_t>(DeviceType::Count)> BytecodeHashToIdx;
 
     // Add pipelines and patched shaders
-    for (const auto& pso_it : m_Pipelines)
+    for (auto pso_it = m_Pipelines.begin(); pso_it != m_Pipelines.end();)
     {
-        const char*                  Name    = pso_it.first.GetName();
-        const ResourceType           ResType = pso_it.first.GetType();
-        SerializedPipelineStateImpl& SrcPSO  = *pso_it.second;
+        const char*                  Name    = pso_it->first.GetName();
+        const ResourceType           ResType = pso_it->first.GetType();
+        SerializedPipelineStateImpl& SrcPSO  = *pso_it->second;
 
         const PIPELINE_STATE_STATUS PSOStatus = SrcPSO.GetStatus(/*WaitForCompletion = */ true);
+        if (PSOStatus == PIPELINE_STATE_STATUS_FAILED)
+        {
+            std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
+            pso_it = m_Pipelines.erase(pso_it);
+            continue;
+        }
         if (PSOStatus != PIPELINE_STATE_STATUS_READY)
         {
             LOG_ERROR_MESSAGE("Pipeline state '", Name, "' is in ", GetPipelineStateStatusString(PSOStatus),
                               " state and cannot be serialized. Only ready pipeline states can be serialized."
                               " Use GetStatus() to check the pipeline state status before calling SerializeToBlob().");
+            ++pso_it;
             continue;
         }
 
@@ -154,6 +161,7 @@ Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
             PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Ser, Indices, nullptr);
             VERIFY_EXPR(Ser.IsEnded());
         }
+        ++pso_it;
     }
 
     // Add resource signatures
@@ -188,17 +196,24 @@ Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
     }
 
     // Add standalone shaders
-    for (const auto& shader_it : m_Shaders)
+    for (auto shader_it = m_Shaders.begin(); shader_it != m_Shaders.end();)
     {
-        const char*           Name      = shader_it.first.GetStr();
-        SerializedShaderImpl& SrcShader = *shader_it.second;
+        const char*           Name      = shader_it->first.GetStr();
+        SerializedShaderImpl& SrcShader = *shader_it->second;
         {
             const SHADER_STATUS Status = SrcShader.GetStatus(/*WaitForCompletion = */ true);
+            if (Status == SHADER_STATUS_FAILED)
+            {
+                std::lock_guard<std::mutex> Guard{m_ShadersMtx};
+                shader_it = m_Shaders.erase(shader_it);
+                continue;
+            }
             if (Status != SHADER_STATUS_READY)
             {
                 LOG_ERROR_MESSAGE("Shader '", Name, "' is in ", GetShaderStatusString(Status),
                                   " state and cannot be serialized. Only ready shaders can be serialized."
                                   " Use GetStatus() to check the shader status before calling SerializeToBlob().");
+                ++shader_it;
                 continue;
             }
         }
@@ -233,6 +248,7 @@ Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
             Ser(Index);
             VERIFY_EXPR(Ser.IsEnded());
         }
+        ++shader_it;
     }
 
     Archive.Serialize(ppBlob);
@@ -252,6 +268,18 @@ Bool ArchiverImpl::SerializeToStream(Uint32 ContentVersion, IFileStream* pStream
         return false;
 
     return pStream->Write(pDataBlob->GetConstDataPtr(), pDataBlob->GetSize());
+}
+
+template <typename ObjectImplType>
+bool IsFailedArchiveObject(ObjectImplType&)
+{
+    return false;
+}
+
+template <>
+bool IsFailedArchiveObject<SerializedShaderImpl>(SerializedShaderImpl& Shader)
+{
+    return Shader.GetStatus(/*WaitForCompletion = */ false) == SHADER_STATUS_FAILED;
 }
 
 template <typename ObjectImplType,
@@ -274,15 +302,23 @@ bool AddObjectToArchive(IfaceType*                                              
     }
     const char* Name = pSerializedObj->GetDesc().Name;
 
-    std::lock_guard<std::mutex> Guard{Mtx};
-
-    auto it_inserted = Objects.emplace(HashMapStringKey{Name, true}, pSerializedObj);
-    if (!it_inserted.second && it_inserted.first->second != pSerializedObj)
+    RefCntAutoPtr<ObjectImplType> pReplacedObj;
     {
-        if (*it_inserted.first->second != *pSerializedObj)
+        std::lock_guard<std::mutex> Guard{Mtx};
+
+        auto it_inserted = Objects.emplace(HashMapStringKey{Name, true}, pSerializedObj);
+        if (!it_inserted.second && it_inserted.first->second != pSerializedObj)
         {
-            LOG_ERROR_MESSAGE(ObjectTypeStr, " with name '", Name, "' is already present in the archive. All objects must use distinct names.");
-            return false;
+            if (IsFailedArchiveObject(*it_inserted.first->second))
+            {
+                pReplacedObj              = std::move(it_inserted.first->second);
+                it_inserted.first->second = pSerializedObj;
+            }
+            else if (*it_inserted.first->second != *pSerializedObj)
+            {
+                LOG_ERROR_MESSAGE(ObjectTypeStr, " with name '", Name, "' is already present in the archive. All objects must use distinct names.");
+                return false;
+            }
         }
     }
 
@@ -330,14 +366,23 @@ Bool ArchiverImpl::AddPipelineState(IPipelineState* pPSO)
     // Mesh pipelines are serialized as graphics pipelines
     const ResourceType ArchiveResType = PipelineTypeToArchiveResourceType(Desc.PipelineType);
 
+    RefCntAutoPtr<SerializedPipelineStateImpl> pReplacedPSO;
     {
         std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
 
         auto it_inserted = m_Pipelines.emplace(NamedResourceKey{ArchiveResType, Name, true}, pSerializedPSO);
         if (!it_inserted.second)
         {
-            LOG_ERROR_MESSAGE("Pipeline state with name '", Name, "' is already present in the archive. All pipelines of the same type must have unique names.");
-            return false;
+            if (it_inserted.first->second->GetStatus(/*WaitForCompletion = */ false) == PIPELINE_STATE_STATUS_FAILED)
+            {
+                pReplacedPSO              = std::move(it_inserted.first->second);
+                it_inserted.first->second = pSerializedPSO;
+            }
+            else if (it_inserted.first->second != pSerializedPSO)
+            {
+                LOG_ERROR_MESSAGE("Pipeline state with name '", Name, "' is already present in the archive. All pipelines of the same type must have unique names.");
+                return false;
+            }
         }
     }
 
@@ -376,10 +421,23 @@ void ArchiverImpl::Reset()
 
 IShader* ArchiverImpl::GetShader(const char* Name)
 {
-    std::lock_guard<std::mutex> Guard{m_ShadersMtx};
+    RefCntAutoPtr<SerializedShaderImpl> pFailedShader;
+    {
+        std::lock_guard<std::mutex> Guard{m_ShadersMtx};
 
-    auto it = m_Shaders.find(Name);
-    return it != m_Shaders.end() ? it->second.RawPtr() : nullptr;
+        auto it = m_Shaders.find(Name);
+        if (it == m_Shaders.end())
+            return nullptr;
+
+        if (it->second->GetStatus(/*WaitForCompletion = */ false) == SHADER_STATUS_FAILED)
+        {
+            pFailedShader = std::move(it->second);
+            m_Shaders.erase(it);
+            return nullptr;
+        }
+
+        return it->second.RawPtr();
+    }
 }
 
 static DeviceObjectArchive::ResourceType PiplineTypeToArchiveResourceType(PIPELINE_TYPE Type)
@@ -410,8 +468,6 @@ static DeviceObjectArchive::ResourceType PiplineTypeToArchiveResourceType(PIPELI
 IPipelineState* ArchiverImpl::GetPipelineState(PIPELINE_TYPE PSOType,
                                                const char*   PSOName)
 {
-    std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
-
     const ResourceType ResType = PiplineTypeToArchiveResourceType(PSOType);
     if (ResType == ResourceType::Undefined)
     {
@@ -419,8 +475,23 @@ IPipelineState* ArchiverImpl::GetPipelineState(PIPELINE_TYPE PSOType,
         return nullptr;
     }
 
-    auto it = m_Pipelines.find(NamedResourceKey{ResType, PSOName});
-    return it != m_Pipelines.end() ? it->second.RawPtr() : nullptr;
+    RefCntAutoPtr<SerializedPipelineStateImpl> pFailedPSO;
+    {
+        std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
+
+        auto it = m_Pipelines.find(NamedResourceKey{ResType, PSOName});
+        if (it == m_Pipelines.end())
+            return nullptr;
+
+        if (it->second->GetStatus(/*WaitForCompletion = */ false) == PIPELINE_STATE_STATUS_FAILED)
+        {
+            pFailedPSO = std::move(it->second);
+            m_Pipelines.erase(it);
+            return nullptr;
+        }
+
+        return it->second.RawPtr();
+    }
 }
 
 IPipelineResourceSignature* ArchiverImpl::GetPipelineResourceSignature(const char* PRSName)

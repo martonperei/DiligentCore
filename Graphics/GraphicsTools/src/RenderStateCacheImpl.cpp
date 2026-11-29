@@ -366,7 +366,8 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         auto it = m_Shaders.find(Hash);
         if (it != m_Shaders.end())
         {
-            if (RefCntAutoPtr<IShader> pShader = it->second.Lock())
+            RefCntAutoPtr<IShader> pShader = it->second.Lock();
+            if (pShader && pShader->GetStatus() != SHADER_STATUS_FAILED)
             {
                 *ppShader = pShader.Detach();
                 RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Reusing existing shader '", (ShaderCI.Desc.Name ? ShaderCI.Desc.Name : ""), "'.");
@@ -391,10 +392,10 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
 
         ~AddShaderHelper()
         {
-            if (*m_ppShader != nullptr)
+            if (*m_ppShader != nullptr && (*m_ppShader)->GetStatus() != SHADER_STATUS_FAILED)
             {
                 std::lock_guard<std::mutex> Guard{m_Cache.m_ShadersMtx};
-                m_Cache.m_Shaders.emplace(m_Hash, *m_ppShader);
+                m_Cache.m_Shaders[m_Hash] = RefCntWeakPtr<IShader>{*m_ppShader};
             }
         }
 
@@ -440,7 +441,9 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
 
     // Next, try to find the shader in the archiver
     RefCntAutoPtr<IShader> pArchivedShader{m_pArchiver->GetShader(HashStr.c_str())};
-    const bool             FoundInArchive = (pArchivedShader != nullptr);
+    if (pArchivedShader && pArchivedShader->GetStatus() == SHADER_STATUS_FAILED)
+        pArchivedShader.Release();
+    const bool FoundInArchive = (pArchivedShader != nullptr);
     if (!pArchivedShader)
     {
         ShaderCreateInfo ArchiveShaderCI = ShaderCI;
@@ -450,15 +453,19 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         m_pSerializationDevice->CreateShader(ArchiveShaderCI, ArchiveInfo, &pArchivedShader);
         if (pArchivedShader)
         {
-            if (pArchivedShader->GetStatus() == SHADER_STATUS_COMPILING)
+            const SHADER_STATUS Status = pArchivedShader->GetStatus();
+            if (Status == SHADER_STATUS_COMPILING)
             {
                 std::lock_guard<std::mutex> Guard{m_StatesBeingArchivedMtx};
                 m_ShadersBeingArchived.emplace_back(pArchivedShader);
             }
-            if (m_pArchiver->AddShader(pArchivedShader))
-                RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_NORMAL, "Added shader '", HashStr, "'.");
-            else
-                LOG_ERROR_MESSAGE("Failed to archive shader '", HashStr, "'.");
+            if (Status != SHADER_STATUS_FAILED)
+            {
+                if (m_pArchiver->AddShader(pArchivedShader))
+                    RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_NORMAL, "Added shader '", HashStr, "'.");
+                else
+                    LOG_ERROR_MESSAGE("Failed to archive shader '", HashStr, "'.");
+            }
         }
     }
 
@@ -834,7 +841,8 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
         auto it = m_Pipelines.find(Hash);
         if (it != m_Pipelines.end())
         {
-            if (RefCntAutoPtr<IPipelineState> pPSO = it->second.Lock())
+            RefCntAutoPtr<IPipelineState> pPSO = it->second.Lock();
+            if (pPSO && pPSO->GetStatus() != PIPELINE_STATE_STATUS_FAILED)
             {
                 *ppPipelineState = pPSO.Detach();
                 RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Reusing existing pipeline '", (PSOCreateInfo.PSODesc.Name ? PSOCreateInfo.PSODesc.Name : ""), "'.");
@@ -908,9 +916,10 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
             return false;
     }
 
+    if ((*ppPipelineState)->GetStatus() != PIPELINE_STATE_STATUS_FAILED)
     {
         std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
-        m_Pipelines.emplace(Hash, *ppPipelineState);
+        m_Pipelines[Hash] = RefCntWeakPtr<IPipelineState>{*ppPipelineState};
     }
 
     if (FoundInCache)
@@ -919,8 +928,14 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
         return true;
     }
 
-    if (m_pArchiver->GetPipelineState(PSOCreateInfo.PSODesc.PipelineType, HashStr.c_str()) != nullptr)
-        return true;
+    if ((*ppPipelineState)->GetStatus() == PIPELINE_STATE_STATUS_FAILED)
+        return false;
+
+    if (IPipelineState* pArchivedPSO = m_pArchiver->GetPipelineState(PSOCreateInfo.PSODesc.PipelineType, HashStr.c_str()))
+    {
+        if (pArchivedPSO->GetStatus() != PIPELINE_STATE_STATUS_FAILED)
+            return true;
+    }
 
     try
     {
@@ -935,16 +950,20 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
 
         if (pSerializedPSO)
         {
-            if (pSerializedPSO->GetStatus() == PIPELINE_STATE_STATUS_COMPILING)
+            const PIPELINE_STATE_STATUS Status = pSerializedPSO->GetStatus();
+            if (Status == PIPELINE_STATE_STATUS_COMPILING)
             {
                 std::lock_guard<std::mutex> Guard{m_StatesBeingArchivedMtx};
                 m_PipelinesBeingArchived.emplace_back(pSerializedPSO);
             }
 
-            if (m_pArchiver->AddPipelineState(pSerializedPSO))
-                RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_NORMAL, "Added pipeline '", HashStr, "'.");
-            else
-                LOG_ERROR_MESSAGE("Failed to archive PSO '", HashStr, "'.");
+            if (Status != PIPELINE_STATE_STATUS_FAILED)
+            {
+                if (m_pArchiver->AddPipelineState(pSerializedPSO))
+                    RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_NORMAL, "Added pipeline '", HashStr, "'.");
+                else
+                    LOG_ERROR_MESSAGE("Failed to archive PSO '", HashStr, "'.");
+            }
         }
     }
     catch (...)
