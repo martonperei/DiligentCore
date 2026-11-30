@@ -999,12 +999,7 @@ void DXCompilerImpl::Compile(const ShaderCreateInfo& ShaderCI,
     if (m_Library.GetTarget() == DXCompilerTarget::Direct3D12)
     {
         //DxilArgs.push_back(L"-WX");  // Warnings as errors
-#ifdef DILIGENT_DEBUG
-        const bool EmbedDebugInfo = true;
-#else
-        const bool EmbedDebugInfo = DebugInfo;
-#endif
-        if (EmbedDebugInfo)
+        if (DebugInfo)
         {
             DxilArgs.push_back(DXC_ARG_DEBUG); // Debug info
             if (m_Library.GetVersion() >= Version{1, 5})
