@@ -483,7 +483,8 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
                                const ShaderSourceFileData&      SourceData,
                                std::unordered_set<std::string>& Includes,
                                IncludeHandlerType&&             IncludeHandler,
-                               bool                             LogError) noexcept(false)
+                               bool                             LogError,
+                               bool                             IgnoreMissingIncludes = false) noexcept(false)
 {
     ShaderIncludePreprocessInfo FileInfo;
     FileInfo.Source       = SourceData.Source;
@@ -498,9 +499,11 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
             OpenShaderIncludeResult     Include    = OpenShaderInclude(
                 std::move(Candidates),
                 ShaderCI.pShaderSourceStreamFactory,
-                LogError ? CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE : CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_SILENT);
+                (LogError && !IgnoreMissingIncludes) ? CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_NONE : CREATE_SHADER_SOURCE_INPUT_STREAM_FLAG_SILENT);
             if (!Include)
             {
+                if (IgnoreMissingIncludes)
+                    return;
                 if (LogError)
                     LOG_ERROR_AND_THROW("Failed to load shader include file '", IncludeName, '\'');
                 else
@@ -515,7 +518,7 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
             IncludeCI.Source                             = nullptr;
             IncludeCI.SourceLength                       = 0;
             const ShaderSourceFileData IncludeSourceData = ReadShaderSourceStream(Include.pStream);
-            ProcessShaderIncludesImpl(IncludeCI, IncludeSourceData, Includes, IncludeHandler, LogError);
+            ProcessShaderIncludesImpl(IncludeCI, IncludeSourceData, Includes, IncludeHandler, LogError, IgnoreMissingIncludes);
         },
         std::bind(ProcessIncludeErrorHandler, ShaderCI, std::placeholders::_1));
 
@@ -523,9 +526,10 @@ void ProcessShaderIncludesImpl(const ShaderCreateInfo&          ShaderCI,
         IncludeHandler(FileInfo);
 }
 
-bool ProcessShaderIncludes(const ShaderCreateInfo&                                  ShaderCI,
-                           std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler,
-                           bool                                                    LogError) noexcept
+static bool ProcessShaderIncludesInternal(const ShaderCreateInfo&                                  ShaderCI,
+                                          std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler,
+                                          bool                                                    LogError,
+                                          bool                                                    IgnoreMissingIncludes) noexcept
 {
     try
     {
@@ -534,7 +538,7 @@ bool ProcessShaderIncludes(const ShaderCreateInfo&                              
         if (const Char* FilePath = NormalizedShaderCI.GetFilePath())
             Includes.emplace(FilePath);
         const ShaderSourceFileData SourceData = ReadShaderSourceFile(NormalizedShaderCI, LogError);
-        ProcessShaderIncludesImpl(NormalizedShaderCI, SourceData, Includes, IncludeHandler, LogError);
+        ProcessShaderIncludesImpl(NormalizedShaderCI, SourceData, Includes, IncludeHandler, LogError, IgnoreMissingIncludes);
         return true;
     }
     catch (const std::pair<std::string, std::string>& ErrInfo)
@@ -549,6 +553,13 @@ bool ProcessShaderIncludes(const ShaderCreateInfo&                              
             LOG_ERROR_MESSAGE("Failed to process includes in shader '", (ShaderCI.Desc.Name != nullptr ? ShaderCI.Desc.Name : ""), "'.");
         return false;
     }
+}
+
+bool ProcessShaderIncludes(const ShaderCreateInfo&                                  ShaderCI,
+                           std::function<void(const ShaderIncludePreprocessInfo&)> IncludeHandler,
+                           bool                                                    LogError) noexcept
+{
+    return ProcessShaderIncludesInternal(ShaderCI, std::move(IncludeHandler), LogError, false);
 }
 
 void UpdateHashWithShaderCreateInfo(XXH128State& Hasher, const ShaderCreateInfo& ShaderCI) noexcept
@@ -571,9 +582,13 @@ void UpdateHashWithShaderCreateInfo(XXH128State& Hasher, const ShaderCreateInfo&
     if (ShaderCI.Source != nullptr || ShaderCI.FilePath != nullptr)
     {
         DEV_CHECK_ERR(ShaderCI.ByteCode == nullptr, "ShaderCI.ByteCode must be null when either Source or FilePath is specified");
-        ProcessShaderIncludes(ShaderCI, [&Hasher](const ShaderIncludePreprocessInfo& ProcessInfo) {
-            Hasher.UpdateStr(ProcessInfo.Source, ProcessInfo.SourceLength);
-        });
+        ProcessShaderIncludesInternal(
+            ShaderCI,
+            [&Hasher](const ShaderIncludePreprocessInfo& ProcessInfo) {
+                Hasher.UpdateStr(ProcessInfo.Source, ProcessInfo.SourceLength);
+            },
+            true,
+            true);
     }
     else if (ShaderCI.ByteCode != nullptr && ShaderCI.ByteCodeSize != 0)
     {
