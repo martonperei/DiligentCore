@@ -63,6 +63,19 @@ struct ThreadPoolCreateInfo
     /// An optional function that will be called by the thread pool from
     /// the worker thread before the worker thread exits.
     std::function<void(Uint32)> OnThreadExiting = nullptr;
+
+    /// An optional function that will be called by the thread pool each time a task
+    /// has finished, that is, once its status is Diligent::ASYNC_TASK_STATUS_COMPLETE
+    /// or Diligent::ASYNC_TASK_STATUS_CANCELLED. The thread that ran the task calls it,
+    /// with that thread's id, and IThreadPool::RemoveTask() calls it for a task that it
+    /// cancels, with the id ~0u. The pool holds none of its locks during the call.
+    ///
+    /// An object whose state a task changes, such as a pipeline state or a shader
+    /// created asynchronously, has that state by the time of the call. So a thread
+    /// that waits for such a state can read it under a mutex of its own, wait on a
+    /// condition variable under that mutex, and be woken by this function locking the
+    /// mutex and notifying the variable, without reading the state again at fixed times.
+    std::function<void(Uint32)> OnTaskFinished = nullptr;
 };
 
 RefCntAutoPtr<IThreadPool> CreateThreadPool(const ThreadPoolCreateInfo& ThreadPoolCI);

@@ -51,7 +51,8 @@ public:
 
     ThreadPoolImpl(IReferenceCounters*         pRefCounters,
                    const ThreadPoolCreateInfo& PoolCI) :
-        TBase{pRefCounters}
+        TBase{pRefCounters},
+        m_OnTaskFinished{PoolCI.OnTaskFinished}
     {
         m_WorkerThreads.reserve(PoolCI.NumThreads);
         for (Uint32 i = 0; i < PoolCI.NumThreads; ++i)
@@ -193,6 +194,10 @@ public:
             {
                 m_NextTaskCond.notify_one();
             }
+            else if (m_OnTaskFinished)
+            {
+                m_OnTaskFinished(ThreadId);
+            }
         }
 
         return true;
@@ -275,13 +280,15 @@ public:
 
     virtual bool DILIGENT_CALL_TYPE RemoveTask(IAsyncTask* pTask) override final
     {
-        std::unique_lock<std::mutex> lock{m_TasksQueueMtx};
-
-        auto it = m_TasksQueue.begin();
-        while (it != m_TasksQueue.end() && it->second.pTask != pTask)
-            ++it;
-        if (it != m_TasksQueue.end())
         {
+            std::unique_lock<std::mutex> lock{m_TasksQueueMtx};
+
+            auto it = m_TasksQueue.begin();
+            while (it != m_TasksQueue.end() && it->second.pTask != pTask)
+                ++it;
+            if (it == m_TasksQueue.end())
+                return false;
+
             it->second.pTask->SetStatus(ASYNC_TASK_STATUS_CANCELLED);
             m_TasksQueue.erase(it);
             if (m_TasksQueue.empty() && m_NumRunningTasks.load() == 0)
@@ -290,10 +297,11 @@ public:
                 // without any worker thread completing a task.
                 m_TasksFinishedCond.notify_all();
             }
-            return true;
         }
 
-        return false;
+        if (m_OnTaskFinished)
+            m_OnTaskFinished(~0u);
+        return true;
     }
 
     virtual bool DILIGENT_CALL_TYPE ReprioritizeTask(IAsyncTask* pTask) override final
@@ -366,6 +374,8 @@ public:
     }
 
 private:
+    const std::function<void(Uint32)> m_OnTaskFinished;
+
     std::vector<std::thread> m_WorkerThreads;
 
     struct QueuedTaskInfo
