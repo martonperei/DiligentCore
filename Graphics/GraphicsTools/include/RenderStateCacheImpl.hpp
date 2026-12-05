@@ -100,7 +100,9 @@ public:
 
     virtual void DILIGENT_CALL_TYPE Reset() override final;
 
-    virtual Uint32 DILIGENT_CALL_TYPE Reload(ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline, void* pUserData) override final;
+    virtual Uint32 DILIGENT_CALL_TYPE Reload(ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline,
+                                             void*                              pUserData,
+                                             IShaderSourceInputStreamFactory*   pSourceFactory) override final;
 
     virtual Uint32 DILIGENT_CALL_TYPE GetContentVersion() const override final
     {

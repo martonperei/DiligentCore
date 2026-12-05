@@ -81,11 +81,15 @@ void ReloadableShader::QueryInterface(const INTERFACE_ID& IID, IObject** ppInter
     }
 }
 
-bool ReloadableShader::Reload()
+bool ReloadableShader::Reload(IShaderSourceInputStreamFactory* pSourceFactory)
 {
     RefCntAutoPtr<IShader> pNewShader;
 
-    const bool FoundInCache = m_pStateCache->CreateShaderInternal(m_CreateInfo, &pNewShader);
+    ShaderCreateInfo CreateInfo = m_CreateInfo;
+    if (pSourceFactory != nullptr)
+        CreateInfo.pShaderSourceStreamFactory = pSourceFactory;
+
+    const bool FoundInCache = m_pStateCache->CreateShaderInternal(CreateInfo, &pNewShader);
     if (pNewShader)
     {
         m_pShader = pNewShader;
