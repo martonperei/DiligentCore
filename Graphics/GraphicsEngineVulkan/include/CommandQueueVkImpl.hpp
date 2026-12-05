@@ -142,6 +142,9 @@ public:
     /// Implementation of ICommandQueueVk::EnqueueSignal().
     virtual void DILIGENT_CALL_TYPE EnqueueSignal(VkSemaphore vkTimelineSemaphore, Uint64 Value) override final;
 
+    /// Implementation of ICommandQueueVk::WaitForFenceValue().
+    virtual Uint64 DILIGENT_CALL_TYPE WaitForFenceValue(Uint64 Value, Uint64 Timeout) override final;
+
     void SetFence(RefCntAutoPtr<FenceVkImpl> pFence)
     {
         VERIFY_EXPR(pFence->GetDesc().Type == FENCE_TYPE_CPU_WAIT_ONLY);

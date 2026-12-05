@@ -47,4 +47,7 @@ void TestCommandQueueVk_CInterface(ICommandQueueVk* pQueue)
     ICommandQueueVk_EnqueueSignalFence(pQueue, (VkFence)NULL);
 
     ICommandQueueVk_EnqueueSignal(pQueue, (VkSemaphore)NULL, (Uint64)0);
+
+    FenceVal = ICommandQueueVk_WaitForFenceValue(pQueue, (Uint64)0, (Uint64)0);
+    (void)FenceVal;
 }
