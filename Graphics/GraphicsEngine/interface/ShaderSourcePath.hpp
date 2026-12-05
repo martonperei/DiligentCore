@@ -28,8 +28,8 @@
 
 #include <utility>
 
-#include "BasicFileSystem.hpp"
-#include "RefCntAutoPtr.hpp"
+#include "../../../Platforms/Basic/interface/BasicFileSystem.hpp"
+#include "../../../Common/interface/RefCntAutoPtr.hpp"
 #include "Shader.h"
 
 namespace Diligent
