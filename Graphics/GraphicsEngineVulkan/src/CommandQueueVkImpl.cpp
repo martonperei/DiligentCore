@@ -241,6 +241,11 @@ Uint64 CommandQueueVkImpl::GetCompletedFenceValue()
     return m_pFence->GetCompletedValue();
 }
 
+Uint64 CommandQueueVkImpl::WaitForFenceValue(Uint64 Value, Uint64 Timeout)
+{
+    return m_pFence->WaitForValue(Value, Timeout);
+}
+
 void CommandQueueVkImpl::EnqueueSignalFence(VkFence vkFence)
 {
     DEV_CHECK_ERR(vkFence != VK_NULL_HANDLE, "vkFence must not be null");

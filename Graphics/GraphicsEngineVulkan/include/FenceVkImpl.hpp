@@ -70,6 +70,11 @@ public:
     /// Implementation of IFence::Wait() in Vulkan backend.
     virtual void DILIGENT_CALL_TYPE Wait(Uint64 Value) override final;
 
+    /// Waits until the fence reaches Value or Timeout nanoseconds elapse.
+    /// Returns the completed value when the wait ends: less than Value if the wait timed out,
+    /// and ~Uint64{0} if the device was lost, as GetCompletedValue() reports a loss.
+    Uint64 WaitForValue(Uint64 Value, Uint64 Timeout);
+
     /// Implementation of IFenceVk::GetVkSemaphore().
     virtual VkSemaphore DILIGENT_CALL_TYPE GetVkSemaphore() override final { return m_TimelineSemaphore; }
 

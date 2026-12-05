@@ -27,6 +27,8 @@
 
 #include "pch.h"
 
+#include <chrono>
+
 #include "FenceVkImpl.hpp"
 #include "RenderDeviceVkImpl.hpp"
 #include "CommandQueueVkImpl.hpp"
@@ -237,6 +239,64 @@ void FenceVkImpl::Wait(Uint64 Value)
             UpdateLastCompletedFenceValue(Item.Value);
 
             m_SyncPoints.pop_front();
+        }
+    }
+}
+
+Uint64 FenceVkImpl::WaitForValue(Uint64 Value, Uint64 Timeout)
+{
+    const VulkanUtilities::LogicalDevice& LogicalDevice = m_pDevice->GetLogicalDevice();
+
+    if (IsTimelineSemaphore())
+    {
+        VkSemaphoreWaitInfo WaitInfo{};
+        WaitInfo.sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        WaitInfo.pNext          = nullptr;
+        WaitInfo.flags          = 0;
+        WaitInfo.semaphoreCount = 1;
+        WaitInfo.pSemaphores    = &m_TimelineSemaphore;
+        WaitInfo.pValues        = &Value;
+
+        VkResult err = LogicalDevice.WaitSemaphores(WaitInfo, Timeout);
+        if (err == VK_ERROR_DEVICE_LOST)
+            return ~Uint64{0};
+        DEV_CHECK_ERR(err == VK_SUCCESS || err == VK_TIMEOUT, "Failed to wait timeline semaphore");
+        return GetCompletedValue();
+    }
+
+    // The wait holds no lock while it blocks, so that submissions and readers of the fence on
+    // other threads go on. vkWaitForFences may wait on a fence that another thread reads, and the
+    // sync point that the wait holds keeps its fence from being recycled.
+    const auto Start = std::chrono::steady_clock::now();
+    for (;;)
+    {
+        SyncPointVkPtr SyncPoint;
+        {
+            std::lock_guard<std::mutex> Lock{m_SyncPointsGuard};
+
+            const Uint64 CompletedValue = InternalGetCompletedValue();
+            if (CompletedValue >= Value || m_SyncPoints.empty())
+                return CompletedValue;
+            SyncPoint = m_SyncPoints.front().SyncPoint;
+        }
+
+        Uint64 Remaining = Timeout;
+        if (Timeout != UINT64_MAX)
+        {
+            const auto Elapsed = static_cast<Uint64>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count());
+            Remaining = Elapsed < Timeout ? Timeout - Elapsed : 0;
+        }
+
+        VkFence  Fence  = SyncPoint->GetFence();
+        VkResult status = LogicalDevice.WaitForFences(1, &Fence, VK_TRUE, Remaining);
+        if (status == VK_ERROR_DEVICE_LOST)
+            return ~Uint64{0};
+        if (status != VK_SUCCESS)
+        {
+            DEV_CHECK_ERR(status == VK_TIMEOUT, "Failed to wait for a Vulkan fence");
+            std::lock_guard<std::mutex> Lock{m_SyncPointsGuard};
+            return InternalGetCompletedValue();
         }
     }
 }

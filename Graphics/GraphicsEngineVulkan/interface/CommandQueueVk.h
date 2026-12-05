@@ -92,6 +92,17 @@ DILIGENT_BEGIN_INTERFACE(ICommandQueueVk, ICommandQueue)
     VIRTUAL void METHOD(EnqueueSignal)(THIS_
                                        VkSemaphore vkTimelineSemaphore,
                                        Uint64      Value) PURE;
+
+    /// Waits on the CPU until the queue's fence reaches Value, or until Timeout nanoseconds elapse
+
+    /// \return The fence's completed value when the wait ends, which is less than Value if the
+    ///         wait timed out, and ~Uint64{0} if the device was lost, as
+    ///         GetCompletedFenceValue() reports a loss.
+    ///
+    /// The wait does not lock the queue, so other threads may submit to it meanwhile.
+    VIRTUAL Uint64 METHOD(WaitForFenceValue)(THIS_
+                                             Uint64 Value,
+                                             Uint64 Timeout) PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -109,6 +120,7 @@ DILIGENT_END_INTERFACE
 #    define ICommandQueueVk_EnqueueSignalFence(This, ...)     CALL_IFACE_METHOD(CommandQueueVk, EnqueueSignalFence,     This, __VA_ARGS__)
 #    define ICommandQueueVk_EnqueueSignal(This, ...)          CALL_IFACE_METHOD(CommandQueueVk, EnqueueSignal,          This, __VA_ARGS__)
 #    define ICommandQueueVk_BindSparse(This, ...)             CALL_IFACE_METHOD(CommandQueueVk, BindSparse,             This, __VA_ARGS__)
+#    define ICommandQueueVk_WaitForFenceValue(This, ...)      CALL_IFACE_METHOD(CommandQueueVk, WaitForFenceValue,      This, __VA_ARGS__)
 
 // clang-format on
 
