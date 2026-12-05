@@ -143,6 +143,13 @@ typedef struct RenderStateCacheCreateInfo RenderStateCacheCreateInfo;
 /// Type of the callback function called by the IRenderStateCache::Reload method.
 typedef void(DILIGENT_CALL_TYPE* ReloadGraphicsPipelineCallbackType)(const char* PipelineName, GraphicsPipelineDesc REF GraphicsDesc, void* pUserData);
 
+/// Type of the callback function that the IRenderStateCache::Reload method calls for each shader it reloads.
+
+/// pShader is the reloadable shader that the cache handed out. FoundInCache is true if the cache already
+/// held a shader for its sources, and false if the reload created the shader anew on the calling thread,
+/// whether or not that creation succeeded.
+typedef void(DILIGENT_CALL_TYPE* ReloadShaderCallbackType)(IShader* pShader, bool FoundInCache, void* pUserData);
+
 #include "../../../Primitives/interface/UndefRefMacro.h"
 
 // clang-format on
@@ -284,11 +291,15 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
     /// \param [in]  ReloadGraphicsPipeline - An optional callback function that will be called by the render state cache
     ///                                       to let the application modify graphics pipeline state info before creating new
     ///                                       pipeline.
-    /// \param [in]  pUserData              - A pointer to the user-specific data to pass to ReloadGraphicsPipeline callback.
+    /// \param [in]  pUserData              - A pointer to the user-specific data to pass to the ReloadGraphicsPipeline and
+    ///                                       ReloadShader callbacks.
     /// \param [in]  pSourceFactory         - An optional shader source input stream factory that every shader reads its
     ///                                       source and includes from during this reload, in place of the factory it was
     ///                                       created with and of `RenderStateCacheCreateInfo::pReloadSource`.
     ///                                       If null, each shader reads from those factories, as described there.
+    /// \param [in]  ReloadShader           - An optional callback function that the cache calls for each shader it
+    ///                                       reloads, with whether it found the shader in the cache, before it reloads
+    ///                                       any pipeline. The callback must not call the cache.
     ///
     /// \return     The total number of render states (shaders and pipelines) that were reloaded.
     ///
@@ -309,7 +320,8 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
     VIRTUAL Uint32 METHOD(Reload)(THIS_
                                   ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline DEFAULT_VALUE(nullptr),
                                   void*                              pUserData              DEFAULT_VALUE(nullptr),
-                                  IShaderSourceInputStreamFactory*   pSourceFactory         DEFAULT_VALUE(nullptr)) PURE;
+                                  IShaderSourceInputStreamFactory*   pSourceFactory         DEFAULT_VALUE(nullptr),
+                                  ReloadShaderCallbackType           ReloadShader           DEFAULT_VALUE(nullptr)) PURE;
 
     /// Returns the content version of the cache data.
 
