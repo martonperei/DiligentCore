@@ -101,6 +101,10 @@ public:
 
     const std::vector<VkPhysicalDevice>& GetVkPhysicalDevices() const { return m_PhysicalDevices; }
 
+    // Whether the Vulkan loader enabled every validation layer for the instance and the instance set
+    // up the debug messenger that hands their messages to the debug message callback.
+    bool IsValidationLayerReporting() const { return m_ValidationLayerReporting; }
+
 private:
     explicit Instance(const CreateInfo& CI);
 
@@ -112,6 +116,8 @@ private:
         Report
     };
     DebugMode m_DebugMode = DebugMode::Disabled;
+
+    bool m_ValidationLayerReporting = false;
 
     VkAllocationCallbacks* const m_pvkAllocator;
     VkInstance                   m_vkInstance = VK_NULL_HANDLE;

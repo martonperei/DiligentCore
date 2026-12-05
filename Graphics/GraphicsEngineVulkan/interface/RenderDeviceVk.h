@@ -169,6 +169,11 @@ DILIGENT_BEGIN_INTERFACE(IRenderDeviceVk, IRenderDevice)
 
     /// Returns DX compiler interface, or null if the compiler is not loaded.
     VIRTUAL struct IDXCompiler* METHOD(GetDXCompiler)(THIS) CONST PURE;
+
+    /// Returns true when the Vulkan loader enabled every validation layer for the device's
+    /// instance and a debug messenger hands the layers' messages to the debug message callback.
+    /// Returns false when validation was not requested, or was requested and could not run so.
+    VIRTUAL Bool METHOD(IsValidationLayerReporting)(THIS) CONST PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -188,6 +193,7 @@ DILIGENT_END_INTERFACE
 #    define IRenderDeviceVk_CreateFenceFromVulkanResource(This, ...)  CALL_IFACE_METHOD(RenderDeviceVk, CreateFenceFromVulkanResource,  This, __VA_ARGS__)
 #    define IRenderDeviceVk_GetDeviceFeaturesVk(This, ...)            CALL_IFACE_METHOD(RenderDeviceVk, GetDeviceFeaturesVk,            This, __VA_ARGS__)
 #    define IRenderDeviceVk_GetDXCompiler(This)                       CALL_IFACE_METHOD(RenderDeviceVk, GetDXCompiler,                  This)
+#    define IRenderDeviceVk_IsValidationLayerReporting(This)          CALL_IFACE_METHOD(RenderDeviceVk, IsValidationLayerReporting,     This)
 
 // clang-format on
 
