@@ -122,6 +122,12 @@ DILIGENT_BEGIN_INTERFACE(IRenderDeviceD3D12, IRenderDevice)
 
     /// Returns DX compiler interface, or null if the compiler is not loaded.
     VIRTUAL struct IDXCompiler* METHOD(GetDXCompiler)(THIS) CONST PURE;
+
+    /// Returns true when the D3D12 debug layer validates the device and the device's info queue
+    /// hands the layer's messages to the debug message callback. Returns false when validation was
+    /// not requested, or was requested and could not run so: where Windows lacks the debug layer,
+    /// where the layer provides no ID3D12InfoQueue1, or where the callback's registration failed.
+    VIRTUAL Bool METHOD(IsValidationLayerReporting)(THIS) CONST PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -137,6 +143,7 @@ DILIGENT_END_INTERFACE
 #    define IRenderDeviceD3D12_CreateBLASFromD3DResource(This, ...)    CALL_IFACE_METHOD(RenderDeviceD3D12, CreateBLASFromD3DResource,    This, __VA_ARGS__)
 #    define IRenderDeviceD3D12_CreateTLASFromD3DResource(This, ...)    CALL_IFACE_METHOD(RenderDeviceD3D12, CreateTLASFromD3DResource,    This, __VA_ARGS__)
 #    define IRenderDeviceD3D12_GetDXCompiler(This)                     CALL_IFACE_METHOD(RenderDeviceD3D12, GetDXCompiler,                This)
+#    define IRenderDeviceD3D12_IsValidationLayerReporting(This)        CALL_IFACE_METHOD(RenderDeviceD3D12, IsValidationLayerReporting,   This)
 // clang-format on
 
 #endif
