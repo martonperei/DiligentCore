@@ -237,6 +237,12 @@ public:
         return m_pDxCompiler.get();
     }
 
+    /// Implementation of IRenderDeviceVk::IsValidationLayerReporting().
+    virtual Bool DILIGENT_CALL_TYPE IsValidationLayerReporting() const override final
+    {
+        return m_Instance->IsValidationLayerReporting();
+    }
+
     DescriptorSetAllocation AllocateDescriptorSet(Uint64 CommandQueueMask, VkDescriptorSetLayout SetLayout, const char* DebugName = "")
     {
         return m_DescriptorSetAllocator.Allocate(CommandQueueMask, SetLayout, DebugName);

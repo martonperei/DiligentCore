@@ -564,6 +564,11 @@ Instance::Instance(const CreateInfo& CI) :
 #endif
 
     std::vector<const char*> InstanceLayers;
+    // Whether every validation layer is enabled for the instance, which asks for each one the
+    // loader lists and then finds among those the loader enabled, and whether a debug messenger
+    // hands the layers' messages to the debug message callback.
+    bool ValidationLayersEnabled = false;
+    bool DebugMessengerReady     = false;
 
     // Use VK_DEVSIM_FILENAME environment variable to define the simulation layer
     if (CI.EnableDeviceSimulation)
@@ -590,12 +595,14 @@ Instance::Instance(const CreateInfo& CI) :
             m_DebugMode = DebugMode::Report;
         }
 
+        ValidationLayersEnabled = true;
         for (const char* LayerName : ValidationLayerNames)
         {
             uint32_t LayerVer = ~0u;
             if (!IsLayerAvailable(LayerName, LayerVer))
             {
                 LOG_WARNING_MESSAGE("Validation layer ", LayerName, " is not available.");
+                ValidationLayersEnabled = false;
                 continue;
             }
 
@@ -723,7 +730,8 @@ Instance::Instance(const CreateInfo& CI) :
             VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
             VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
             VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-        if (!VulkanUtilities::SetupDebugUtils(m_vkInstance, messageSeverity, messageType, CI.IgnoreDebugMessageCount, CI.ppIgnoreDebugMessageNames, nullptr))
+        DebugMessengerReady = VulkanUtilities::SetupDebugUtils(m_vkInstance, messageSeverity, messageType, CI.IgnoreDebugMessageCount, CI.ppIgnoreDebugMessageNames, nullptr);
+        if (!DebugMessengerReady)
             LOG_ERROR_MESSAGE("Failed to initialize debug utils. Validation layer message logging, performance markers, etc. will be disabled.");
     }
     else if (m_DebugMode == DebugMode::Report)
@@ -732,7 +740,8 @@ Instance::Instance(const CreateInfo& CI) :
             VK_DEBUG_REPORT_WARNING_BIT_EXT |
             VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT |
             VK_DEBUG_REPORT_ERROR_BIT_EXT);
-        if (!VulkanUtilities::SetupDebugReport(m_vkInstance, flags, nullptr))
+        DebugMessengerReady = VulkanUtilities::SetupDebugReport(m_vkInstance, flags, nullptr);
+        if (!DebugMessengerReady)
             LOG_ERROR_MESSAGE("Failed to initialize debug report. Validation layer message logging will be disabled.");
     }
     else if (IsExtensionEnabled(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
@@ -758,6 +767,31 @@ Instance::Instance(const CreateInfo& CI) :
         CHECK_VK_ERROR(err, "Failed to enumerate physical devices");
         VERIFY_EXPR(m_PhysicalDevices.size() == PhysicalDeviceCount);
     }
+
+    if (ValidationLayersEnabled)
+    {
+        // The loader may leave out a layer that the instance asked for and still create the
+        // instance, as it does for a layer that VK_LOADER_LAYERS_DISABLE names. The layers that a
+        // physical device enumerates are exactly those enabled for its instance.
+        uint32_t EnabledLayerCount = 0;
+        vkEnumerateDeviceLayerProperties(m_PhysicalDevices.front(), &EnabledLayerCount, nullptr);
+        std::vector<VkLayerProperties> EnabledLayers(EnabledLayerCount);
+        vkEnumerateDeviceLayerProperties(m_PhysicalDevices.front(), &EnabledLayerCount, EnabledLayers.data());
+        EnabledLayers.resize(EnabledLayerCount);
+        for (const char* LayerName : ValidationLayerNames)
+        {
+            const bool Enabled = std::any_of(EnabledLayers.begin(), EnabledLayers.end(), [LayerName](const VkLayerProperties& Layer) {
+                return strcmp(Layer.layerName, LayerName) == 0;
+            });
+            if (!Enabled)
+            {
+                LOG_WARNING_MESSAGE("Validation layer ", LayerName, " is not available: the Vulkan loader did not enable it.");
+                ValidationLayersEnabled = false;
+            }
+        }
+    }
+    m_ValidationLayerReporting = ValidationLayersEnabled && DebugMessengerReady;
+
 #if !DILIGENT_NO_GLSLANG
     Diligent::GLSLangUtils::InitializeGlslang();
 #endif
