@@ -285,11 +285,19 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
     ///                                       to let the application modify graphics pipeline state info before creating new
     ///                                       pipeline.
     /// \param [in]  pUserData              - A pointer to the user-specific data to pass to ReloadGraphicsPipeline callback.
+    /// \param [in]  pSourceFactory         - An optional shader source input stream factory that every shader reads its
+    ///                                       source and includes from during this reload, in place of the factory it was
+    ///                                       created with and of `RenderStateCacheCreateInfo::pReloadSource`.
+    ///                                       If null, each shader reads from those factories, as described there.
     ///
     /// \return     The total number of render states (shaders and pipelines) that were reloaded.
     ///
     /// Reloading is only enabled if the cache was created with the `EnableHotReload` member of
     /// `Diligent::RenderStateCacheCreateInfo` struct set to true.
+    ///
+    /// With pSourceFactory, a name that the factory does not hold is missing for the reload, rather
+    /// than read from the shader's own factory, so an application can reload a whole set of sources at
+    /// once and later return every shader to an earlier set by reloading with a factory that holds it.
     ///
     /// A recreated pipeline does not replace the one the application draws with until the application
     /// calls IReloadablePipelineState::CommitReload() on it, as IReloadablePipelineState says.
@@ -299,8 +307,9 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
     ///             or recreated by an earlier reload, is still being created. A development build
     ///             checks it.
     VIRTUAL Uint32 METHOD(Reload)(THIS_
-                                  ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline DEFAULT_VALUE(nullptr), 
-                                  void*                              pUserData              DEFAULT_VALUE(nullptr)) PURE;
+                                  ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline DEFAULT_VALUE(nullptr),
+                                  void*                              pUserData              DEFAULT_VALUE(nullptr),
+                                  IShaderSourceInputStreamFactory*   pSourceFactory         DEFAULT_VALUE(nullptr)) PURE;
 
     /// Returns the content version of the cache data.
 

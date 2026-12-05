@@ -991,7 +991,9 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
     return false;
 }
 
-Uint32 RenderStateCacheImpl::Reload(ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline, void* pUserData)
+Uint32 RenderStateCacheImpl::Reload(ReloadGraphicsPipelineCallbackType ReloadGraphicsPipeline,
+                                    void*                              pUserData,
+                                    IShaderSourceInputStreamFactory*   pSourceFactory)
 {
     if (!m_CI.EnableHotReload)
     {
@@ -1025,7 +1027,7 @@ Uint32 RenderStateCacheImpl::Reload(ReloadGraphicsPipelineCallbackType ReloadGra
                 RefCntAutoPtr<ReloadableShader> pReloadableShader{pShader, ReloadableShader::IID_InternalImpl};
                 if (pReloadableShader)
                 {
-                    if (pReloadableShader->Reload())
+                    if (pReloadableShader->Reload(pSourceFactory))
                         ++NumStatesReloaded;
 
                     const UniqueIdentifier CurrentID = pReloadableShader->GetUniqueID();

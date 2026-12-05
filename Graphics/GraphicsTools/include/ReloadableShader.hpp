@@ -111,7 +111,9 @@ public:
                        const ShaderCreateInfo& CreateInfo,
                        IShader**               ppReloadableShader);
 
-    bool Reload();
+    // Reload() creates the shader again from its create info, reading its sources from
+    // pSourceFactory where it is not null, and returns true if the cache held no shader for them.
+    bool Reload(IShaderSourceInputStreamFactory* pSourceFactory);
 
 private:
     RefCntAutoPtr<RenderStateCacheImpl> m_pStateCache;
