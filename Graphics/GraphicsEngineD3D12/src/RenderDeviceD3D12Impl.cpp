@@ -180,6 +180,15 @@ struct RenderDeviceD3D12Impl::DebugMessageRegistration
 #endif
 };
 
+Bool RenderDeviceD3D12Impl::IsValidationLayerReporting() const
+{
+#ifdef __ID3D12InfoQueue1_INTERFACE_DEFINED__
+    return m_DebugMessageRegistration != nullptr && m_DebugMessageRegistration->Registered;
+#else
+    return false;
+#endif
+}
+
 RenderDeviceD3D12Impl::RenderDeviceD3D12Impl(IReferenceCounters*          pRefCounters,
                                              IMemoryAllocator&            RawMemAllocator,
                                              IEngineFactory*              pEngineFactory,
