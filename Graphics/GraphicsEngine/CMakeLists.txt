@@ -29,7 +29,6 @@ set(INCLUDE
     include/ResourceMappingImpl.hpp
     include/SamplerBase.hpp
     include/ShaderBase.hpp
-    include/ShaderSourcePath.hpp
     include/ShaderResourceBindingBase.hpp
     include/ShaderResourceCacheCommon.hpp
     include/ShaderResourceVariableBase.hpp
@@ -70,6 +69,7 @@ set(INTERFACE
     interface/ResourceMapping.h
     interface/Sampler.h
     interface/Shader.h
+    interface/ShaderSourcePath.hpp
     interface/ShaderResourceBinding.h
     interface/ShaderResourceVariable.h
     interface/ShaderBindingTable.h
