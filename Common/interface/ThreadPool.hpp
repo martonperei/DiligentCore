@@ -76,6 +76,31 @@ struct ThreadPoolCreateInfo
     /// condition variable under that mutex, and be woken by this function locking the
     /// mutex and notifying the variable, without reading the state again at fixed times.
     std::function<void(Uint32)> OnTaskFinished = nullptr;
+
+    /// An optional function that will be called by IThreadPool::EnqueueTask(), on the
+    /// thread that enqueues a task, before the task is queued. The pool keeps the value
+    /// that it returns with the task, and passes it to OnTaskRunStarted and OnTaskRunEnded
+    /// each time a thread runs the task. So the pool's owner can carry the state of the
+    /// thread that enqueued a task, such as a scope that thread is in, to the thread that
+    /// runs it. A task that a running task enqueues is enqueued between that run's
+    /// OnTaskRunStarted and OnTaskRunEnded, so it can carry the state that the owner set
+    /// up for that run. The pool does not read the value. The pool holds none of its locks
+    /// during the call.
+    std::function<Uint64()> OnTaskEnqueued = nullptr;
+
+    /// An optional function that will be called by the thread pool on the thread that runs
+    /// a task, with that thread's id and the value that OnTaskEnqueued returned for the task
+    /// (0 without OnTaskEnqueued), just before the task's IAsyncTask::Run() method. A task
+    /// whose prerequisites have not finished is not run, and a task that returns
+    /// Diligent::ASYNC_TASK_STATUS_NOT_STARTED is run again later, so the function is
+    /// called once for each run. The pool holds none of its locks during the call.
+    std::function<void(Uint32, Uint64)> OnTaskRunStarted = nullptr;
+
+    /// An optional function that will be called by the thread pool on the same thread, with
+    /// the same arguments, once each run that OnTaskRunStarted began has ended: after Run()
+    /// has returned or thrown, and after the pool has set the task's status and reported a
+    /// failed run. The pool holds none of its locks during the call.
+    std::function<void(Uint32, Uint64)> OnTaskRunEnded = nullptr;
 };
 
 RefCntAutoPtr<IThreadPool> CreateThreadPool(const ThreadPoolCreateInfo& ThreadPoolCI);

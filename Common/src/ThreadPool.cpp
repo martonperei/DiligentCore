@@ -52,7 +52,10 @@ public:
     ThreadPoolImpl(IReferenceCounters*         pRefCounters,
                    const ThreadPoolCreateInfo& PoolCI) :
         TBase{pRefCounters},
-        m_OnTaskFinished{PoolCI.OnTaskFinished}
+        m_OnTaskFinished{PoolCI.OnTaskFinished},
+        m_OnTaskEnqueued{PoolCI.OnTaskEnqueued},
+        m_OnTaskRunStarted{PoolCI.OnTaskRunStarted},
+        m_OnTaskRunEnded{PoolCI.OnTaskRunEnded}
     {
         m_WorkerThreads.reserve(PoolCI.NumThreads);
         for (Uint32 i = 0; i < PoolCI.NumThreads; ++i)
@@ -135,6 +138,9 @@ public:
             bool TaskFinished = false;
             if (PrerequisitesMet)
             {
+                if (m_OnTaskRunStarted)
+                    m_OnTaskRunStarted(ThreadId, TaskInfo.Context);
+
                 try
                 {
                     TaskInfo.pTask->SetStatus(ASYNC_TASK_STATUS_RUNNING);
@@ -164,6 +170,9 @@ public:
                 TaskFinished = TaskInfo.pTask->IsFinished();
                 DEV_CHECK_ERR((TaskFinished || TaskInfo.pTask->GetStatus() == ASYNC_TASK_STATUS_NOT_STARTED),
                               "Finished tasks must be in COMPLETE, CANCELLED or NOT_STARTED state");
+
+                if (m_OnTaskRunEnded)
+                    m_OnTaskRunEnded(ThreadId, TaskInfo.Context);
             }
 
             {
@@ -211,6 +220,8 @@ public:
         if (pTask == nullptr)
             return false;
 
+        const Uint64 Context = m_OnTaskEnqueued ? m_OnTaskEnqueued() : 0;
+
         {
             std::unique_lock<std::mutex> lock{m_TasksQueueMtx};
             if (m_Stop.load())
@@ -221,7 +232,8 @@ public:
             }
 
             QueuedTaskInfo TaskInfo;
-            TaskInfo.pTask = pTask;
+            TaskInfo.pTask   = pTask;
+            TaskInfo.Context = Context;
             if (ppPrerequisites != nullptr && NumPrerequisites > 0)
             {
                 TaskInfo.Prerequisites.reserve(NumPrerequisites);
@@ -374,7 +386,10 @@ public:
     }
 
 private:
-    const std::function<void(Uint32)> m_OnTaskFinished;
+    const std::function<void(Uint32)>         m_OnTaskFinished;
+    const std::function<Uint64()>             m_OnTaskEnqueued;
+    const std::function<void(Uint32, Uint64)> m_OnTaskRunStarted;
+    const std::function<void(Uint32, Uint64)> m_OnTaskRunEnded;
 
     std::vector<std::thread> m_WorkerThreads;
 
@@ -382,6 +397,8 @@ private:
     {
         RefCntAutoPtr<IAsyncTask>              pTask;
         std::vector<RefCntWeakPtr<IAsyncTask>> Prerequisites;
+        // The value that OnTaskEnqueued returned for the task
+        Uint64 Context = 0;
     };
     // Priority queue
     std::mutex                                                m_TasksQueueMtx;
