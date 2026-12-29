@@ -170,27 +170,10 @@ void GenerateCheckerBoardPattern(Uint32 Width, Uint32 Height, TEXTURE_FORMAT Fmt
 
 
 
-template <typename ChannelType>
-ChannelType SRGBAverage(ChannelType c0, ChannelType c1, ChannelType c2, ChannelType c3, Uint32 /*col*/, Uint32 /*row*/)
+Uint8 SRGBAverage(Uint8 c0, Uint8 c1, Uint8 c2, Uint8 c3, Uint32 /*col*/, Uint32 /*row*/)
 {
-    static_assert(std::numeric_limits<ChannelType>::is_integer && !std::numeric_limits<ChannelType>::is_signed, "Unsigned integers are expected");
-
-    static constexpr float MaxVal    = static_cast<float>(std::numeric_limits<ChannelType>::max());
-    static constexpr float MaxValInv = 1.f / MaxVal;
-
-    float fc0 = static_cast<float>(c0) * MaxValInv;
-    float fc1 = static_cast<float>(c1) * MaxValInv;
-    float fc2 = static_cast<float>(c2) * MaxValInv;
-    float fc3 = static_cast<float>(c3) * MaxValInv;
-
-    float fLinearAverage = (FastGammaToLinear(fc0) + FastGammaToLinear(fc1) + FastGammaToLinear(fc2) + FastGammaToLinear(fc3)) * 0.25f;
-    float fSRGBAverage   = FastLinearToGamma(fLinearAverage) * MaxVal;
-
-    // Clamping on both ends is essential because fast SRGB math is imprecise
-    fSRGBAverage = std::max(fSRGBAverage, 0.f);
-    fSRGBAverage = std::min(fSRGBAverage, MaxVal);
-
-    return static_cast<ChannelType>(fSRGBAverage);
+    const float Average = (GammaToLinear(c0) + GammaToLinear(c1) + GammaToLinear(c2) + GammaToLinear(c3)) * 0.25f;
+    return static_cast<Uint8>(LinearToGamma(Average) * 255.f + 0.5f);
 }
 
 template <typename ChannelType>
@@ -319,8 +302,7 @@ ChannelType MostFrequentSelector(ChannelType c0, ChannelType c1, ChannelType c2,
     }
 }
 
-template <typename ChannelType,
-          typename FilterType>
+template <typename ChannelType, bool SRGB = false, typename FilterType>
 void FilterMipLevel(const ComputeMipLevelAttribs& Attribs,
                     Uint32                        NumChannels,
                     FilterType                    Filter)
@@ -355,7 +337,11 @@ void FilterMipLevel(const ComputeMipLevelAttribs& Attribs,
 
                 ChannelType& DstCol = reinterpret_cast<ChannelType*>(reinterpret_cast<Uint8*>(Attribs.pCoarseMipData) + row * Attribs.CoarseMipStride)[col * NumChannels + c];
 
-                DstCol = Filter(Chnl00, Chnl10, Chnl01, Chnl11, col, row);
+                // Alpha is linear even when the colour channels are sRGB.
+                if (SRGB && c == 3)
+                    DstCol = static_cast<ChannelType>((static_cast<Uint32>(Chnl00) + Chnl10 + Chnl01 + Chnl11 + 2) / 4);
+                else
+                    DstCol = Filter(Chnl00, Chnl10, Chnl01, Chnl11, col, row);
             }
         }
     }
@@ -422,10 +408,10 @@ void ComputeMipLevel(const ComputeMipLevelAttribs& Attribs)
     {
         case COMPONENT_TYPE_UNORM_SRGB:
             VERIFY(FmtAttribs.ComponentSize == 1, "Only 8-bit sRGB formats are expected");
-            FilterMipLevel<Uint8>(Attribs, FmtAttribs.NumComponents,
-                                  Attribs.FilterType == MIP_FILTER_TYPE_MOST_FREQUENT ?
-                                      MostFrequentSelector<Uint8> :
-                                      SRGBAverage<Uint8>);
+            if (Attribs.FilterType == MIP_FILTER_TYPE_MOST_FREQUENT)
+                FilterMipLevel<Uint8>(Attribs, FmtAttribs.NumComponents, MostFrequentSelector<Uint8>);
+            else
+                FilterMipLevel<Uint8, true>(Attribs, FmtAttribs.NumComponents, SRGBAverage);
             if (Attribs.AlphaCutoff > 0)
             {
                 RemapAlpha(Attribs, FmtAttribs.NumComponents, FmtAttribs.NumComponents - 1);

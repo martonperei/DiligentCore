@@ -556,16 +556,13 @@ TEST(GraphicsTools_CalculateMipLevel, sRGB_BOX_AVE)
         {
             for (Uint32 c = 0; c < NumChannels; ++c)
             {
-                float fLinearAverage =
-                    (FastGammaToLinear(FineData[((x * 2 + 0) + (y * 2 + 0) * FineWidth) * NumChannels + c] / 255.f) +
-                     FastGammaToLinear(FineData[((x * 2 + 1) + (y * 2 + 0) * FineWidth) * NumChannels + c] / 255.f) +
-                     FastGammaToLinear(FineData[((x * 2 + 0) + (y * 2 + 1) * FineWidth) * NumChannels + c] / 255.f) +
-                     FastGammaToLinear(FineData[((x * 2 + 1) + (y * 2 + 1) * FineWidth) * NumChannels + c] / 255.f)) *
-                    0.25f;
-                fLinearAverage = std::min(std::max(fLinearAverage, 0.f), 255.f);
-                float fSRGB    = FastLinearToGamma(fLinearAverage);
-
-                RefCoarseData[(x + y * CoarseWidth) * NumChannels + c] = static_cast<Uint8>(fSRGB * 255.f);
+                auto Sample = [&](Uint32 dx, Uint32 dy) {
+                    const Uint8 Value = FineData[((x * 2 + dx) + (y * 2 + dy) * FineWidth) * NumChannels + c];
+                    return c == 3 ? static_cast<float>(Value) : GammaToLinear(Value / 255.f);
+                };
+                const float Average = (Sample(0, 0) + Sample(1, 0) + Sample(0, 1) + Sample(1, 1)) * 0.25f;
+                const float Encoded = c == 3 ? Average : LinearToGamma(Average) * 255.f;
+                RefCoarseData[(x + y * CoarseWidth) * NumChannels + c] = static_cast<Uint8>(Encoded + 0.5f);
             }
         }
     }
