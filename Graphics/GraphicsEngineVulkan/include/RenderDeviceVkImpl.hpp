@@ -105,6 +105,7 @@ public:
                                                   const TextureData* pData,
                                                   ITexture**         ppTexture) override final;
 
+    // Creates a texture without default views. A null image requests a new allocation.
     void CreateTexture(const TextureDesc& TexDesc, VkImage vkImgHandle, RESOURCE_STATE InitialState, class TextureVkImpl** ppTexture);
 
     /// Implementation of IRenderDevice::CreateSampler() in Vulkan backend.

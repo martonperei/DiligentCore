@@ -658,7 +658,10 @@ void RenderDeviceVkImpl::CreateTexture(const TextureDesc& TexDesc, VkImage vkImg
         "texture", TexDesc, ppTexture,
         [&]() //
         {
-            TextureVkImpl* pTextureVk = NEW_RC_OBJ(m_TexObjAllocator, "TextureVkImpl instance", TextureVkImpl)(m_TexViewObjAllocator, this, TexDesc, InitialState, std::move(vkImgHandle));
+            auto NewTexture = NEW_RC_OBJ(m_TexObjAllocator, "TextureVkImpl instance", TextureVkImpl);
+            TextureVkImpl* pTextureVk = vkImgHandle != VK_NULL_HANDLE ?
+                NewTexture(m_TexViewObjAllocator, this, TexDesc, InitialState, vkImgHandle) :
+                NewTexture(m_TexViewObjAllocator, this, TexDesc);
             pTextureVk->QueryInterface(IID_TextureVk, ppTexture);
         } //
     );

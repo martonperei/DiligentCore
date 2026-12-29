@@ -76,9 +76,9 @@ public:
     /// Implementation of ISwapChain::GetCurrentBackBufferRTV() in Vulkan backend.
     virtual ITextureViewVk* DILIGENT_CALL_TYPE GetCurrentBackBufferRTV() override final
     {
-        if (!m_ImageAcquired && m_pStandInBackBufferRTV)
+        if (!m_ImageAcquired)
             return m_pStandInBackBufferRTV;
-        VERIFY_EXPR(m_BackBufferIndex < m_SwapChainDesc.BufferCount);
+        VERIFY_EXPR(m_BackBufferIndex < m_pBackBufferRTV.size());
         return m_pBackBufferRTV[m_BackBufferIndex];
     }
 
@@ -88,7 +88,9 @@ public:
 private:
     void     CreateSurface();
     void     CreateVulkanSwapChain();
+    void     DestroySwapChain();
     void     InitBuffersAndViews();
+    RefCntAutoPtr<ITextureViewVk> CreateBackBufferRTV(const char* Name, VkImage Image);
     VkResult AcquireNextImage(DeviceContextVkImpl* pDeviceCtxVk);
     void     RecreateVulkanSwapchain(DeviceContextVkImpl* pImmediateCtxVk);
     bool     SurfaceHasArea() const;

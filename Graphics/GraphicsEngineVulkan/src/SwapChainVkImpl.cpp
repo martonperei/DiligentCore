@@ -51,18 +51,26 @@ SwapChainVkImpl::SwapChainVkImpl(IReferenceCounters*  pRefCounters,
     m_SwapChainImagesInitialized (STD_ALLOCATOR_RAW_MEM(bool, GetRawAllocator(), "Allocator for vector<bool>"))
 // clang-format on
 {
-    CreateSurface();
-    CreateVulkanSwapChain();
-    InitBuffersAndViews();
+    try
+    {
+        CreateSurface();
+        CreateVulkanSwapChain();
+        InitBuffersAndViews();
 
-    AcquireNextImage(pDeviceContextVk);
-    // Note that the image may be immediately out of date.
-    // https://github.com/DiligentGraphics/DiligentCore/issues/632
-    UpdateStandInBackBuffer();
+        AcquireNextImage(pDeviceContextVk);
+        // Note that the image may be immediately out of date.
+        // https://github.com/DiligentGraphics/DiligentCore/issues/632
+        UpdateStandInBackBuffer();
 
-    FenceDesc FenceCI;
-    FenceCI.Name = "Swap chain frame complete fence";
-    pRenderDeviceVk->CreateFence(FenceCI, &m_FrameCompleteFence);
+        FenceDesc FenceCI;
+        FenceCI.Name = "Swap chain frame complete fence";
+        pRenderDeviceVk->CreateFence(FenceCI, &m_FrameCompleteFence);
+    }
+    catch (...)
+    {
+        DestroySwapChain();
+        throw;
+    }
 }
 
 void SwapChainVkImpl::CreateSurface()
@@ -92,7 +100,8 @@ void SwapChainVkImpl::CreateSurface()
         MissingExtensions += ExtName;
         return false;
     };
-    VkResult err = VK_ERROR_INITIALIZATION_FAILED;
+    VkSurfaceKHR NewSurface = VK_NULL_HANDLE;
+    VkResult     err        = VK_ERROR_INITIALIZATION_FAILED;
 #if defined(VK_USE_PLATFORM_WIN32_KHR)
     if (m_Window.hWnd != NULL && IsSurfaceExtensionEnabled(VK_KHR_WIN32_SURFACE_EXTENSION_NAME))
     {
@@ -101,7 +110,7 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.hinstance = GetModuleHandle(NULL);
         surfaceCreateInfo.hwnd      = (HWND)m_Window.hWnd;
 
-        err = vkCreateWin32SurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &m_VkSurface);
+        err = vkCreateWin32SurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &NewSurface);
     }
 #elif defined(VK_USE_PLATFORM_ANDROID_KHR)
     if (m_Window.pAWindow != nullptr && IsSurfaceExtensionEnabled(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME))
@@ -110,7 +119,7 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.sType  = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
         surfaceCreateInfo.window = (ANativeWindow*)m_Window.pAWindow;
 
-        err = vkCreateAndroidSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, NULL, &m_VkSurface);
+        err = vkCreateAndroidSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, NULL, &NewSurface);
     }
 #elif defined(VK_USE_PLATFORM_METAL_EXT)
     void* pLayer = m_Window.GetLayer();
@@ -120,7 +129,7 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.sType  = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
         surfaceCreateInfo.pLayer = pLayer;
 
-        err = vkCreateMetalSurfaceEXT(m_Instance->GetVkInstance(), &surfaceCreateInfo, NULL, &m_VkSurface);
+        err = vkCreateMetalSurfaceEXT(m_Instance->GetVkInstance(), &surfaceCreateInfo, NULL, &NewSurface);
     }
 #elif defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_XLIB_KHR) || defined(VK_USE_PLATFORM_WAYLAND_KHR)
 
@@ -133,12 +142,12 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.connection = static_cast<xcb_connection_t*>(m_Window.pXCBConnection);
         surfaceCreateInfo.window     = m_Window.WindowId;
 
-        err = vkCreateXcbSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &m_VkSurface);
+        err = vkCreateXcbSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &NewSurface);
     }
 #    endif
 
 #    if defined(VK_USE_PLATFORM_XLIB_KHR)
-    if ((m_Window.pDisplay != nullptr && m_Window.WindowId != 0) && m_VkSurface == VK_NULL_HANDLE &&
+    if (!Attempted && m_Window.pDisplay != nullptr && m_Window.WindowId != 0 &&
         IsSurfaceExtensionEnabled(VK_KHR_XLIB_SURFACE_EXTENSION_NAME))
     {
         VkXlibSurfaceCreateInfoKHR surfaceCreateInfo{};
@@ -146,12 +155,12 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.dpy    = static_cast<Display*>(m_Window.pDisplay);
         surfaceCreateInfo.window = m_Window.WindowId;
 
-        err = vkCreateXlibSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &m_VkSurface);
+        err = vkCreateXlibSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &NewSurface);
     }
 #    endif
 
 #    if defined(VK_USE_PLATFORM_WAYLAND_KHR)
-    if ((m_Window.pDisplay != nullptr && m_Window.pWaylandSurface != nullptr) && m_VkSurface == VK_NULL_HANDLE &&
+    if (!Attempted && m_Window.pDisplay != nullptr && m_Window.pWaylandSurface != nullptr &&
         IsSurfaceExtensionEnabled(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME))
     {
         VkWaylandSurfaceCreateInfoKHR surfaceCreateInfo{};
@@ -159,7 +168,7 @@ void SwapChainVkImpl::CreateSurface()
         surfaceCreateInfo.display = static_cast<struct wl_display*>(m_Window.pDisplay);
         surfaceCreateInfo.surface = static_cast<struct wl_surface*>(m_Window.pWaylandSurface);
 
-        err = vkCreateWaylandSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &m_VkSurface);
+        err = vkCreateWaylandSurfaceKHR(m_Instance->GetVkInstance(), &surfaceCreateInfo, nullptr, &NewSurface);
     }
 #    endif
 #endif
@@ -167,6 +176,7 @@ void SwapChainVkImpl::CreateSurface()
     if (!Attempted && !MissingExtensions.empty())
         LOG_ERROR_AND_THROW("Failed to create OS-specific surface: the Vulkan instance does not enable ", MissingExtensions);
     CHECK_VK_ERROR_AND_THROW(err, "Failed to create OS-specific surface");
+    m_VkSurface = NewSurface;
 
     if (RefCntAutoPtr<IDeviceContext> pContext = m_wpDeviceContext.Lock())
     {
@@ -446,9 +456,6 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
         }
     }
 
-    VkSwapchainKHR oldSwapchain = m_VkSwapChain;
-    m_VkSwapChain               = VK_NULL_HANDLE;
-
     VkSwapchainCreateInfoKHR swapchain_ci = {};
 
     swapchain_ci.sType              = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -462,7 +469,7 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
     swapchain_ci.compositeAlpha     = compositeAlpha;
     swapchain_ci.imageArrayLayers   = 1;
     swapchain_ci.presentMode        = PresentMode;
-    swapchain_ci.oldSwapchain       = oldSwapchain;
+    swapchain_ci.oldSwapchain       = m_VkSwapChain;
     swapchain_ci.clipped            = VK_TRUE;
     swapchain_ci.imageColorSpace    = ColorSpace;
 
@@ -530,14 +537,13 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
     }
 #endif
 
-    err = vkCreateSwapchainKHR(vkDevice, &swapchain_ci, NULL, &m_VkSwapChain);
+    VkSwapchainKHR NewSwapChain = VK_NULL_HANDLE;
+    err = vkCreateSwapchainKHR(vkDevice, &swapchain_ci, NULL, &NewSwapChain);
     CHECK_VK_ERROR_AND_THROW(err, "Failed to create Vulkan swapchain");
 
-    if (oldSwapchain != VK_NULL_HANDLE)
-    {
-        vkDestroySwapchainKHR(vkDevice, oldSwapchain, NULL);
-        oldSwapchain = VK_NULL_HANDLE;
-    }
+    if (m_VkSwapChain != VK_NULL_HANDLE)
+        vkDestroySwapchainKHR(vkDevice, m_VkSwapChain, NULL);
+    m_VkSwapChain = NewSwapChain;
 
     uint32_t swapchainImageCount = 0;
 
@@ -581,6 +587,11 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
 
 SwapChainVkImpl::~SwapChainVkImpl()
 {
+    DestroySwapChain();
+}
+
+void SwapChainVkImpl::DestroySwapChain()
+{
     if (m_VkSwapChain != VK_NULL_HANDLE)
     {
         RefCntAutoPtr<IDeviceContext> pDeviceContext  = m_wpDeviceContext.Lock();
@@ -593,6 +604,32 @@ SwapChainVkImpl::~SwapChainVkImpl()
     {
         vkDestroySurfaceKHR(m_Instance->GetVkInstance(), m_VkSurface, NULL);
     }
+}
+
+RefCntAutoPtr<ITextureViewVk> SwapChainVkImpl::CreateBackBufferRTV(const char* Name, VkImage Image)
+{
+    TextureDesc Desc;
+    Desc.Name      = Name;
+    Desc.Type      = RESOURCE_DIM_TEX_2D;
+    Desc.Width     = m_SwapChainDesc.Width;
+    Desc.Height    = m_SwapChainDesc.Height;
+    Desc.Format    = m_SwapChainDesc.ColorBufferFormat;
+    Desc.BindFlags = SwapChainUsageFlagsToBindFlags(m_SwapChainDesc.Usage);
+    Desc.MipLevels = 1;
+
+    RefCntAutoPtr<TextureVkImpl> pTexture;
+    m_pRenderDevice.RawPtr<RenderDeviceVkImpl>()->CreateTexture(Desc, Image, RESOURCE_STATE_UNDEFINED, &pTexture);
+    if (!pTexture)
+        LOG_ERROR_AND_THROW(Name, ": texture creation failed");
+
+    TextureViewDesc RTVDesc;
+    RTVDesc.ViewType = TEXTURE_VIEW_RENDER_TARGET;
+    RefCntAutoPtr<ITextureView> pRTV;
+    pTexture->CreateView(RTVDesc, &pRTV);
+    RefCntAutoPtr<ITextureViewVk> pRTVVk{pRTV, IID_TextureViewVk};
+    if (!pRTVVk)
+        LOG_ERROR_AND_THROW(Name, ": render target view creation failed");
+    return pRTVVk;
 }
 
 void SwapChainVkImpl::InitBuffersAndViews()
@@ -609,8 +646,8 @@ void SwapChainVkImpl::InitBuffersAndViews()
     }
 #endif
 
-    m_pBackBufferRTV.resize(m_SwapChainDesc.BufferCount);
-    m_SwapChainImagesInitialized.resize(m_pBackBufferRTV.size(), false);
+    m_pBackBufferRTV.reserve(m_SwapChainDesc.BufferCount);
+    m_SwapChainImagesInitialized.resize(m_SwapChainDesc.BufferCount, false);
 
     uint32_t             swapchainImageCount = m_SwapChainDesc.BufferCount;
     std::vector<VkImage> swapchainImages(swapchainImageCount);
@@ -620,26 +657,9 @@ void SwapChainVkImpl::InitBuffersAndViews()
 
     for (uint32_t i = 0; i < swapchainImageCount; i++)
     {
-        TextureDesc       BackBufferDesc;
-        std::stringstream name_ss;
-        name_ss << "Main back buffer " << i;
-        const std::string name   = name_ss.str();
-        BackBufferDesc.Name      = name.c_str();
-        BackBufferDesc.Type      = RESOURCE_DIM_TEX_2D;
-        BackBufferDesc.Width     = m_SwapChainDesc.Width;
-        BackBufferDesc.Height    = m_SwapChainDesc.Height;
-        BackBufferDesc.Format    = m_SwapChainDesc.ColorBufferFormat;
-        BackBufferDesc.BindFlags = SwapChainUsageFlagsToBindFlags(m_SwapChainDesc.Usage);
-        BackBufferDesc.MipLevels = 1;
-
-        RefCntAutoPtr<TextureVkImpl> pBackBufferTex;
-        m_pRenderDevice.RawPtr<RenderDeviceVkImpl>()->CreateTexture(BackBufferDesc, swapchainImages[i], RESOURCE_STATE_UNDEFINED, &pBackBufferTex);
-
-        TextureViewDesc RTVDesc;
-        RTVDesc.ViewType = TEXTURE_VIEW_RENDER_TARGET;
-        RefCntAutoPtr<ITextureView> pRTV;
-        pBackBufferTex->CreateView(RTVDesc, &pRTV);
-        m_pBackBufferRTV[i] = RefCntAutoPtr<ITextureViewVk>(pRTV, IID_TextureViewVk);
+        std::stringstream name;
+        name << "Main back buffer " << i;
+        m_pBackBufferRTV.emplace_back(CreateBackBufferRTV(name.str().c_str(), swapchainImages[i]));
     }
 
     if (m_SwapChainDesc.DepthBufferFormat != TEX_FORMAT_UNKNOWN)
@@ -741,12 +761,12 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
     ITexture* pBackBuffer = GetCurrentBackBufferRTV()->GetTexture();
     pImmediateCtxVk->UnbindTextureFromFramebuffer(ClassPtrCast<TextureVkImpl>(pBackBuffer), false);
 
-    // To properly handle the case where vkAcquireNextImageKHR returns the same index twice in a row, use
-    // a separate semaphore per swapchain image and index these semaphores using the index of the acquired image
-    // https://github.com/DiligentGraphics/DiligentCore/issues/682
-    RefCntAutoPtr<ManagedSemaphore>& DrawCompleteSemaphore = m_DrawCompleteSemaphores[m_BackBufferIndex];
+    VkSemaphore WaitSemaphore = VK_NULL_HANDLE;
     if (m_ImageAcquired && !m_IsMinimized)
     {
+        // A failed acquire can leave an index from a larger, retired swap chain.
+        auto& DrawCompleteSemaphore = m_DrawCompleteSemaphores[m_BackBufferIndex];
+        WaitSemaphore               = DrawCompleteSemaphore->Get();
         // TransitionImageLayout() never triggers flush
         pImmediateCtxVk->TransitionImageLayout(pBackBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         // The context can be empty if no render commands were issued by the app
@@ -782,8 +802,7 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
             }
             PresentInfo.waitSemaphoreCount = 1;
             // Unlike fences or events, the act of waiting for a semaphore also unsignals that semaphore
-            VkSemaphore WaitSemaphore[] = {DrawCompleteSemaphore->Get()};
-            PresentInfo.pWaitSemaphores = WaitSemaphore;
+            PresentInfo.pWaitSemaphores = &WaitSemaphore;
             PresentInfo.swapchainCount  = 1;
             PresentInfo.pSwapchains     = &m_VkSwapChain;
             PresentInfo.pImageIndices   = &m_BackBufferIndex;
@@ -912,18 +931,7 @@ void SwapChainVkImpl::UpdateStandInBackBuffer()
             return;
     }
 
-    TextureDesc StandInDesc;
-    StandInDesc.Name      = "Stand-in back buffer";
-    StandInDesc.Type      = RESOURCE_DIM_TEX_2D;
-    StandInDesc.Width     = m_SwapChainDesc.Width;
-    StandInDesc.Height    = m_SwapChainDesc.Height;
-    StandInDesc.Format    = m_SwapChainDesc.ColorBufferFormat;
-    StandInDesc.BindFlags = SwapChainUsageFlagsToBindFlags(m_SwapChainDesc.Usage);
-    StandInDesc.MipLevels = 1;
-
-    RefCntAutoPtr<ITexture> pStandInTex;
-    m_pRenderDevice->CreateTexture(StandInDesc, nullptr, &pStandInTex);
-    m_pStandInBackBufferRTV = RefCntAutoPtr<ITextureViewVk>(pStandInTex->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET), IID_TextureViewVk);
+    m_pStandInBackBufferRTV = CreateBackBufferRTV("Stand-in back buffer", VK_NULL_HANDLE);
 }
 
 void SwapChainVkImpl::ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateCtxVk, bool DestroyVkSwapChain)
@@ -963,6 +971,7 @@ void SwapChainVkImpl::ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateC
     }
 
     // All references to the swap chain must be released before it can be destroyed
+    m_ImageAcquired = false;
     m_pBackBufferRTV.clear();
     m_SwapChainImagesInitialized.clear();
     m_pDepthBufferDSV.Release();
@@ -1118,20 +1127,10 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
         VERIFY(pDeviceContext, "Immediate context has been released");
         if (pDeviceContext)
         {
-            try
-            {
-                DeviceContextVkImpl* pImmediateCtxVk = pDeviceContext.RawPtr<DeviceContextVkImpl>();
-                // RecreateVulkanSwapchain() unbinds default FB
-                RecreateVulkanSwapchain(pImmediateCtxVk);
-
-                if (!m_RecreationDeferred)
-                    AcquireNextImage(pImmediateCtxVk);
-                // The image may be immediately out of date if the window keeps being resized
-            }
-            catch (const std::runtime_error&)
-            {
-                LOG_ERROR("Failed to resize the swap chain");
-            }
+            DeviceContextVkImpl* pImmediateCtxVk = pDeviceContext.RawPtr<DeviceContextVkImpl>();
+            RecreateVulkanSwapchain(pImmediateCtxVk);
+            if (!m_RecreationDeferred)
+                AcquireNextImage(pImmediateCtxVk);
         }
     }
 
