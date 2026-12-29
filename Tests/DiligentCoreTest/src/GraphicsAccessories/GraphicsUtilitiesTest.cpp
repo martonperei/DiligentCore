@@ -469,6 +469,41 @@ TEST(GraphicsTools_CalculateMipLevel, FLOAT32)
     }
 }
 
+// Integrate each source texel over the destination grid, in units of 1/Width
+// and 1/Height of a destination pixel.
+static std::vector<Uint8> AreaReference(const std::vector<Uint8>& Data, Uint32 Width, Uint32 Height, bool SRGB)
+{
+    const Uint32 W = std::max(Width / 2, 1u);
+    const Uint32 H = std::max(Height / 2, 1u);
+    std::vector<double> Sum(W * H * 4);
+    for (Uint32 y = 0; y < Height; ++y)
+    {
+        for (Uint32 x = 0; x < Width; ++x)
+        {
+            for (Uint32 j = y * H / Height; j * Height < (y + 1) * H; ++j)
+            {
+                const Uint32 dy = std::min((j + 1) * Height, (y + 1) * H) - std::max(j * Height, y * H);
+                for (Uint32 i = x * W / Width; i * Width < (x + 1) * W; ++i)
+                {
+                    const Uint32 dx = std::min((i + 1) * Width, (x + 1) * W) - std::max(i * Width, x * W);
+                    for (Uint32 c = 0; c < 4; ++c)
+                    {
+                        const Uint8 Value = Data[(y * Width + x) * 4 + c];
+                        Sum[(j * W + i) * 4 + c] += double(dx * dy) * (SRGB && c < 3 ? GammaToLinear(Value / 255.f) : Value);
+                    }
+                }
+            }
+        }
+    }
+    std::vector<Uint8> Result(Sum.size());
+    for (size_t i = 0; i < Sum.size(); ++i)
+    {
+        const double Mean = Sum[i] / (Width * Height);
+        Result[i] = static_cast<Uint8>((SRGB && i % 4 != 3 ? LinearToGamma(static_cast<float>(Mean)) * 255.f : Mean) + 0.5);
+    }
+    return Result;
+}
+
 TEST(GraphicsTools_CalculateMipLevel, RGBA_BOX_AVE)
 {
     for (Uint32 NumChannels = 1; NumChannels <= 4; NumChannels *= 2)
@@ -527,7 +562,10 @@ TEST(GraphicsTools_CalculateMipLevel, RGBA_BOX_AVE)
         {
             std::vector<Uint8> CoarseData(RefCoarseData.size());
             ComputeMipLevel({fmt, FineWidth, FineHeight, FineData.data(), FineWidth * NumChannels, CoarseData.data(), CoarseWidth * NumChannels, MIP_FILTER_TYPE_BOX_AVERAGE});
-            EXPECT_TRUE(CoarseData == RefCoarseData);
+            if (fmt == TEX_FORMAT_RGBA8_UNORM)
+                EXPECT_EQ(CoarseData, AreaReference(FineData, FineWidth, FineHeight, false));
+            else
+                EXPECT_EQ(CoarseData, RefCoarseData);
         }
     }
 }
@@ -547,26 +585,8 @@ TEST(GraphicsTools_CalculateMipLevel, sRGB_BOX_AVE)
         c = static_cast<Uint8>(rnd());
 
     const Uint32 CoarseWidth  = FineWidth / 2;
-    const Uint32 CoarseHeight = FineHeight / 2;
 
-    std::vector<Uint8> RefCoarseData(CoarseWidth * CoarseHeight * NumChannels);
-    for (Uint32 y = 0; y < CoarseHeight; ++y)
-    {
-        for (Uint32 x = 0; x < CoarseWidth; ++x)
-        {
-            for (Uint32 c = 0; c < NumChannels; ++c)
-            {
-                auto Sample = [&](Uint32 dx, Uint32 dy) {
-                    const Uint8 Value = FineData[((x * 2 + dx) + (y * 2 + dy) * FineWidth) * NumChannels + c];
-                    return c == 3 ? static_cast<float>(Value) : GammaToLinear(Value / 255.f);
-                };
-                const float Average = (Sample(0, 0) + Sample(1, 0) + Sample(0, 1) + Sample(1, 1)) * 0.25f;
-                const float Encoded = c == 3 ? Average : LinearToGamma(Average) * 255.f;
-                RefCoarseData[(x + y * CoarseWidth) * NumChannels + c] = static_cast<Uint8>(Encoded + 0.5f);
-            }
-        }
-    }
-
+    const auto RefCoarseData = AreaReference(FineData, FineWidth, FineHeight, true);
     std::vector<Uint8> CoarseData(RefCoarseData.size());
     ComputeMipLevel({TEX_FORMAT_RGBA8_UNORM_SRGB, FineWidth, FineHeight, FineData.data(), FineWidth * NumChannels, CoarseData.data(), CoarseWidth * NumChannels});
     EXPECT_TRUE(CoarseData == RefCoarseData);

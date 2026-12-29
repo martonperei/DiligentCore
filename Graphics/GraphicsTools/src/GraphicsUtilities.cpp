@@ -302,6 +302,60 @@ ChannelType MostFrequentSelector(ChannelType c0, ChannelType c1, ChannelType c2,
     }
 }
 
+// For 2n+1 source pixels, destination i spans [2i + i/n, 2i + 2 + (i+1)/n).
+// Integer weights keep an exact sum until the final division.
+struct MipFootprint
+{
+    Uint32 Count;
+    Uint32 Weight[3];
+};
+
+static MipFootprint GetMipFootprint(Uint32 Size, Uint32 i)
+{
+    if (Size == 1)
+        return {1, {1, 0, 0}};
+    if (Size % 2 == 0)
+        return {2, {1, 1, 0}};
+    const Uint32 n = Size / 2;
+    return {3, {n - i, n, i + 1}};
+}
+
+static void FilterOddRGBA8(const ComputeMipLevelAttribs& Attribs)
+{
+    const Uint32 Width  = std::max(Attribs.FineMipWidth / 2, 1u);
+    const Uint32 Height = std::max(Attribs.FineMipHeight / 2, 1u);
+    const bool   SRGB   = Attribs.Format == TEX_FORMAT_RGBA8_UNORM_SRGB;
+    for (Uint32 y = 0; y < Height; ++y)
+    {
+        const auto Y   = GetMipFootprint(Attribs.FineMipHeight, y);
+        auto*      Dst = static_cast<Uint8*>(Attribs.pCoarseMipData) + y * Attribs.CoarseMipStride;
+        for (Uint32 x = 0; x < Width; ++x)
+        {
+            const auto X       = GetMipFootprint(Attribs.FineMipWidth, x);
+            double     Total   = 0;
+            double     Sums[4] = {};
+            for (Uint32 j = 0; j < Y.Count; ++j)
+            {
+                const auto* Row = static_cast<const Uint8*>(Attribs.pFineMipData) + (2 * y + j) * Attribs.FineMipStride;
+                for (Uint32 i = 0; i < X.Count; ++i)
+                {
+                    const double Weight = static_cast<double>(Y.Weight[j]) * X.Weight[i];
+                    const auto*  Pixel  = Row + (2 * x + i) * 4;
+                    Total += Weight;
+                    for (Uint32 c = 0; c < 4; ++c)
+                        Sums[c] += Weight * (SRGB && c < 3 ? GammaToLinear(Pixel[c]) : Pixel[c]);
+                }
+            }
+            for (Uint32 c = 0; c < 4; ++c)
+            {
+                const double Mean  = Sums[c] / Total;
+                const double Value = SRGB && c < 3 ? LinearToGamma(static_cast<float>(Mean)) * 255.f : Mean;
+                Dst[x * 4 + c] = static_cast<Uint8>(Value + 0.5);
+            }
+        }
+    }
+}
+
 template <typename ChannelType, bool SRGB = false, typename FilterType>
 void FilterMipLevel(const ComputeMipLevelAttribs& Attribs,
                     Uint32                        NumChannels,
@@ -314,6 +368,14 @@ void FilterMipLevel(const ComputeMipLevelAttribs& Attribs,
     const Uint32 CoarseMipHeight = std::max(Attribs.FineMipHeight / Uint32{2}, Uint32{1});
 
     VERIFY(CoarseMipHeight == 1 || Attribs.CoarseMipStride >= CoarseMipWidth * sizeof(ChannelType) * NumChannels, "Coarse mip level stride is too small");
+
+    const auto Odd = [](Uint32 Size) { return Size > 1 && Size % 2 != 0; };
+    if ((Attribs.Format == TEX_FORMAT_RGBA8_UNORM || Attribs.Format == TEX_FORMAT_RGBA8_UNORM_SRGB) &&
+        Attribs.FilterType != MIP_FILTER_TYPE_MOST_FREQUENT && (Odd(Attribs.FineMipWidth) || Odd(Attribs.FineMipHeight)))
+    {
+        FilterOddRGBA8(Attribs);
+        return;
+    }
 
     for (Uint32 row = 0; row < CoarseMipHeight; ++row)
     {

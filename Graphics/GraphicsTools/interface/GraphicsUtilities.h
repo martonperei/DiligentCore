@@ -67,7 +67,9 @@ DILIGENT_TYPED_ENUM(MIP_FILTER_TYPE, Uint8)
     /// MOST_FREQUENT for UINT/SINT formats.
     MIP_FILTER_TYPE_DEFAULT = 0,
 
-    /// 2x2 box average.
+    /// 2x2 box average. For RGBA8_UNORM and RGBA8_UNORM_SRGB an odd
+    /// dimension uses the full pixel footprint with area weights, also
+    /// when the default selects this filter. Alpha is always linear.
     MIP_FILTER_TYPE_BOX_AVERAGE,
 
     /// Use the most frequent element from the 2x2 box.
